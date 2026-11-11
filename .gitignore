@@ -3,9 +3,16 @@ __pycache__/
 *.py[cod]
 *$py.class
 
+# PyTorch models & binary weights
+*.pt
+*.pth
+*.onnx
+
 # Logs & temporaries
 *.tmp
 logs/*.tmp
+logs/failures/
+logs/board_value_eval/
 
 # OS / IDE
 .DS_Store
