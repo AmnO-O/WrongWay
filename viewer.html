@@ -1,0 +1,804 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Wrongway Arena Visualizer</title>
+  <style>
+    :root {
+      --bg: #0b0f19;
+      --card-bg: #151d2f;
+      --card-border: #23304a;
+      --p0-color: #06b6d4;
+      --p0-glow: rgba(6, 182, 212, 0.4);
+      --p1-color: #f43f5e;
+      --p1-glow: rgba(244, 63, 94, 0.4);
+      --wall-color: #f59e0b;
+      --wall-glow: rgba(245, 158, 11, 0.6);
+      --tile-bg: #1a243b;
+      --tile-border: #293859;
+      --text-main: #f1f5f9;
+      --text-muted: #94a3b8;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text-main);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 24px 12px;
+    }
+
+    header {
+      text-align: center;
+      margin-bottom: 20px;
+    }
+    header h1 {
+      font-size: 26px;
+      font-weight: 800;
+      letter-spacing: -0.5px;
+      background: linear-gradient(135deg, #38bdf8, #818cf8, #f43f5e);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      margin-bottom: 4px;
+    }
+    header p {
+      font-size: 13px;
+      color: var(--text-muted);
+    }
+
+    .main-container {
+      display: flex;
+      flex-direction: row;
+      gap: 24px;
+      align-items: flex-start;
+      max-width: 1120px;
+      width: 100%;
+      justify-content: center;
+      flex-wrap: wrap;
+    }
+
+    /* Player Cards */
+    .player-card {
+      background: var(--card-bg);
+      border: 1.5px solid var(--card-border);
+      border-radius: 14px;
+      padding: 18px;
+      width: 230px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.35);
+      transition: all 0.3s ease;
+    }
+    .player-card.active-turn {
+      border-color: currentColor;
+      box-shadow: 0 0 22px var(--turn-glow, rgba(255,255,255,0.2));
+      transform: translateY(-2px);
+    }
+    .p0-card { color: var(--p0-color); --turn-glow: var(--p0-glow); }
+    .p1-card { color: var(--p1-color); --turn-glow: var(--p1-glow); }
+
+    .card-header {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .pawn-badge {
+      width: 36px;
+      height: 36px;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 800;
+      font-size: 17px;
+      color: #fff;
+    }
+    .p0-card .pawn-badge { background: linear-gradient(135deg, #06b6d4, #0284c7); box-shadow: 0 0 12px var(--p0-glow); }
+    .p1-card .pawn-badge { background: linear-gradient(135deg, #f43f5e, #be123c); box-shadow: 0 0 12px var(--p1-glow); }
+
+    .player-name {
+      font-size: 17px;
+      font-weight: 700;
+      color: var(--text-main);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 140px;
+    }
+    .player-sub {
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    .stat-row {
+      display: flex;
+      justify-content: space-between;
+      font-size: 13px;
+      color: var(--text-muted);
+    }
+    .stat-val {
+      font-weight: 700;
+      color: var(--text-main);
+    }
+
+    .wall-bar {
+      display: flex;
+      gap: 4px;
+      flex-wrap: wrap;
+      margin-top: 6px;
+    }
+    .wall-pip {
+      width: 14px;
+      height: 9px;
+      border-radius: 2px;
+      background: var(--wall-color);
+      opacity: 0.2;
+      transition: opacity 0.25s, transform 0.2s;
+    }
+    .wall-pip.available {
+      opacity: 1;
+      box-shadow: 0 0 6px var(--wall-glow);
+    }
+
+    /* Board Area */
+    .board-wrapper {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      background: var(--card-bg);
+      border: 1px solid var(--card-border);
+      border-radius: 16px;
+      padding: 16px;
+      box-shadow: 0 12px 32px rgba(0,0,0,0.45);
+    }
+
+    .board-container {
+      position: relative;
+      width: 540px;
+      height: 540px;
+      background: #0f1626;
+      border-radius: 12px;
+      overflow: hidden;
+      border: 2px solid #23304a;
+    }
+
+    svg.game-board {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    /* Board Elements */
+    .cell {
+      fill: var(--tile-bg);
+      stroke: var(--tile-border);
+      stroke-width: 1.5;
+      rx: 6;
+      transition: fill 0.15s;
+    }
+    .cell.p0-goal {
+      stroke: rgba(6, 182, 212, 0.5);
+      stroke-width: 2;
+    }
+    .cell.p1-goal {
+      stroke: rgba(244, 63, 94, 0.5);
+      stroke-width: 2;
+    }
+    .cell:hover {
+      fill: #22304e;
+    }
+
+    .wall {
+      fill: var(--wall-color);
+      rx: 3;
+      filter: drop-shadow(0 0 4px var(--wall-glow));
+    }
+    .wall.new-wall {
+      fill: #fef08a;
+      filter: drop-shadow(0 0 10px #fef08a);
+      animation: pulse-wall 1s infinite alternate;
+    }
+    @keyframes pulse-wall {
+      from { fill: #fef08a; }
+      to { fill: #f59e0b; }
+    }
+
+    .pawn {
+      transition: cx 0.22s ease-out, cy 0.22s ease-out;
+      cursor: pointer;
+    }
+    .pawn-0 {
+      fill: url(#p0-gradient);
+      filter: drop-shadow(0 0 8px var(--p0-glow));
+    }
+    .pawn-1 {
+      fill: url(#p1-gradient);
+      filter: drop-shadow(0 0 8px var(--p1-glow));
+    }
+    .pawn-text {
+      font-size: 15px;
+      font-weight: 800;
+      fill: #ffffff;
+      text-anchor: middle;
+      dominant-baseline: central;
+      pointer-events: none;
+      transition: x 0.22s ease-out, y 0.22s ease-out;
+    }
+
+    /* Controls */
+    .controls-panel {
+      margin-top: 14px;
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .turn-status {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      background: #0d1322;
+      border: 1px solid #1e293b;
+      border-radius: 8px;
+      padding: 8px 14px;
+      font-size: 13px;
+      min-height: 40px;
+    }
+    .action-text {
+      font-weight: 600;
+      color: #38bdf8;
+      text-align: center;
+      flex: 1;
+      padding: 0 10px;
+    }
+    .winner-badge {
+      padding: 3px 10px;
+      border-radius: 6px;
+      font-weight: 700;
+      font-size: 12px;
+      white-space: nowrap;
+    }
+    .winner-p0 { background: var(--p0-glow); color: var(--p0-color); border: 1px solid var(--p0-color); }
+    .winner-p1 { background: var(--p1-glow); color: var(--p1-color); border: 1px solid var(--p1-color); }
+    .winner-draw { background: rgba(148, 163, 184, 0.2); color: #cbd5e1; border: 1px solid #475569; }
+
+    .slider-row {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    input[type=range] {
+      flex: 1;
+      accent-color: #38bdf8;
+      cursor: pointer;
+      height: 6px;
+    }
+
+    .buttons-row {
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      gap: 10px;
+    }
+    button.btn {
+      background: #1e293b;
+      color: #f1f5f9;
+      border: 1px solid #334155;
+      padding: 7px 15px;
+      border-radius: 8px;
+      font-weight: 600;
+      font-size: 13px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: all 0.2s;
+    }
+    button.btn:hover {
+      background: #334155;
+      border-color: #475569;
+    }
+    button.btn:active {
+      transform: scale(0.96);
+    }
+    button.btn-primary {
+      background: #0284c7;
+      border-color: #38bdf8;
+    }
+    button.btn-primary:hover {
+      background: #0369a1;
+    }
+
+    .speed-select {
+      background: #1e293b;
+      color: #f1f5f9;
+      border: 1px solid #334155;
+      padding: 6px 10px;
+      border-radius: 8px;
+      font-size: 13px;
+      cursor: pointer;
+    }
+
+    .file-input-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      width: 100%;
+      margin-top: 10px;
+      padding-top: 12px;
+      border-top: 1px solid #1e293b;
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+    .custom-file-upload {
+      cursor: pointer;
+      background: #1e293b;
+      padding: 6px 12px;
+      border-radius: 6px;
+      border: 1px dashed #475569;
+      color: #cbd5e1;
+      transition: all 0.2s;
+    }
+    .custom-file-upload:hover {
+      border-color: #38bdf8;
+      color: #38bdf8;
+    }
+
+    .footer-help {
+      margin-top: 12px;
+      text-align: center;
+      font-size: 12px;
+      color: #64748b;
+    }
+    kbd {
+      background: #1e293b;
+      border: 1px solid #334155;
+      padding: 2px 6px;
+      border-radius: 4px;
+      font-family: inherit;
+      color: #94a3b8;
+    }
+  </style>
+</head>
+<body>
+
+  <header>
+    <h1>WRONGWAY ARENA VISUALIZER</h1>
+    <p>Trực quan hóa đồ họa bàn cờ 9×9 Quoridor cho Arena</p>
+  </header>
+
+  <div class="main-container">
+    <!-- Player 0 Card -->
+    <div class="player-card p0-card" id="card-p0">
+      <div class="card-header">
+        <div class="pawn-badge">0</div>
+        <div style="overflow: hidden;">
+          <div class="player-name" id="name-p0">Player 0</div>
+          <div class="player-sub">Xuất phát: [8, 4]</div>
+        </div>
+      </div>
+      <div class="stat-row">
+        <span>Hàng đích:</span>
+        <span class="stat-val" style="color: var(--p0-color);">Hàng 0 (Trên cùng)</span>
+      </div>
+      <div class="stat-row">
+        <span>Vị trí hiện tại:</span>
+        <span class="stat-val" id="pos-p0">[8, 4]</span>
+      </div>
+      <div>
+        <div class="stat-row">
+          <span>Tường còn lại:</span>
+          <span class="stat-val" id="walls-count-p0">10</span>
+        </div>
+        <div class="wall-bar" id="walls-bar-p0"></div>
+      </div>
+    </div>
+
+    <!-- Center Board Area -->
+    <div class="board-wrapper">
+      <div class="board-container">
+        <svg class="game-board" viewBox="0 0 540 540" id="board-svg">
+          <defs>
+            <linearGradient id="p0-gradient" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stop-color="#38bdf8" />
+              <stop offset="100%" stop-color="#0284c7" />
+            </linearGradient>
+            <linearGradient id="p1-gradient" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stop-color="#fb7185" />
+              <stop offset="100%" stop-color="#e11d48" />
+            </linearGradient>
+          </defs>
+
+          <!-- Board cells rendered dynamically -->
+          <g id="cells-layer"></g>
+          <!-- Walls rendered dynamically -->
+          <g id="walls-layer"></g>
+          <!-- Pawns -->
+          <circle id="pawn-0" class="pawn pawn-0" r="18" cx="-100" cy="-100"></circle>
+          <text id="pawn-0-text" class="pawn-text" x="-100" y="-100">0</text>
+          <circle id="pawn-1" class="pawn pawn-1" r="18" cx="-100" cy="-100"></circle>
+          <text id="pawn-1-text" class="pawn-text" x="-100" y="-100">1</text>
+        </svg>
+      </div>
+
+      <!-- Controls -->
+      <div class="controls-panel">
+        <div class="turn-status">
+          <div>
+            <span style="color: var(--text-muted);">Lượt:</span>
+            <strong id="turn-indicator" style="color: #fff; margin-left: 4px;">0 / 0</strong>
+          </div>
+          <div id="action-desc" class="action-text">Khởi tạo ván đấu</div>
+          <div id="winner-badge" class="winner-badge" style="display: none;"></div>
+        </div>
+
+        <div class="slider-row">
+          <input type="range" id="turn-slider" min="0" max="0" value="0">
+        </div>
+
+        <div class="buttons-row">
+          <button class="btn" id="btn-start" title="Đầu trận (Home)">|◀</button>
+          <button class="btn" id="btn-prev" title="Lùi 1 bước (←)">◀</button>
+          <button class="btn btn-primary" id="btn-play" title="Phát / Dừng (Space)">▶ Play</button>
+          <button class="btn" id="btn-next" title="Tiến 1 bước (→)">▶</button>
+          <button class="btn" id="btn-end" title="Cuối trận (End)">▶|</button>
+
+          <select class="speed-select" id="speed-select" title="Tốc độ phát">
+            <option value="800">0.5x</option>
+            <option value="400" selected>1.0x</option>
+            <option value="200">2.0x</option>
+            <option value="100">4.0x</option>
+          </select>
+        </div>
+
+        <div class="file-input-bar">
+          <span>Kéo & thả file log (.json) vào cửa sổ để xem</span>
+          <label class="custom-file-upload">
+            <input type="file" id="file-input" accept=".json" style="display: none;">
+            📁 Chọn file JSON...
+          </label>
+        </div>
+      </div>
+    </div>
+
+    <!-- Player 1 Card -->
+    <div class="player-card p1-card" id="card-p1">
+      <div class="card-header">
+        <div class="pawn-badge">1</div>
+        <div style="overflow: hidden;">
+          <div class="player-name" id="name-p1">Player 1</div>
+          <div class="player-sub">Xuất phát: [0, 4]</div>
+        </div>
+      </div>
+      <div class="stat-row">
+        <span>Hàng đích:</span>
+        <span class="stat-val" style="color: var(--p1-color);">Hàng 8 (Dưới cùng)</span>
+      </div>
+      <div class="stat-row">
+        <span>Vị trí hiện tại:</span>
+        <span class="stat-val" id="pos-p1">[0, 4]</span>
+      </div>
+      <div>
+        <div class="stat-row">
+          <span>Tường còn lại:</span>
+          <span class="stat-val" id="walls-count-p1">10</span>
+        </div>
+        <div class="wall-bar" id="walls-bar-p1"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="footer-help">
+    Phím tắt: <kbd>Space</kbd> Play/Pause &bull; <kbd>←</kbd> Lùi lượt &bull; <kbd>→</kbd> Tiến lượt &bull; <kbd>Home</kbd> / <kbd>End</kbd> Đầu/Cuối trận
+  </div>
+
+  <script id="embedded-match" type="application/json">{"format_version": 1, "players": [{"id": 0, "name": "greedy", "path": "C:\\Users\\LAPTOP_CUA_NAM\\Documents\\APCS\\Introduction to AI\\wrongway\\submissions\\greedy.py"}, {"id": 1, "name": "wall_builder", "path": "C:\\Users\\LAPTOP_CUA_NAM\\Documents\\APCS\\Introduction to AI\\wrongway\\submissions\\wall_builder.py"}], "config": {"timeout": 1.0, "startup_timeout": 5.0, "max_turns": 500, "seed": 0, "starting_player": 0}, "initial_state": {"board_size": 9, "positions": [[8, 4], [0, 4]], "goal_rows": [0, 8], "walls_remaining": [10, 10], "walls": {"horizontal": [], "vertical": []}, "current_player": 0, "turn": 0, "max_turns": 500, "done": false, "winner": null, "termination_reason": null}, "turns": [{"turn": 1, "player": 0, "action": {"type": "move", "to": [7, 4]}, "status": "ok", "reason": "move", "error": null, "elapsed": 0.0, "state": {"board_size": 9, "positions": [[7, 4], [0, 4]], "goal_rows": [0, 8], "walls_remaining": [10, 10], "walls": {"horizontal": [], "vertical": []}, "current_player": 1, "turn": 1, "max_turns": 500, "done": false, "winner": null, "termination_reason": null}}, {"turn": 2, "player": 1, "action": {"type": "move", "to": [1, 4]}, "status": "ok", "reason": "move", "error": null, "elapsed": 0.032, "state": {"board_size": 9, "positions": [[7, 4], [1, 4]], "goal_rows": [0, 8], "walls_remaining": [10, 10], "walls": {"horizontal": [], "vertical": []}, "current_player": 0, "turn": 2, "max_turns": 500, "done": false, "winner": null, "termination_reason": null}}, {"turn": 3, "player": 0, "action": {"type": "move", "to": [6, 4]}, "status": "ok", "reason": "move", "error": null, "elapsed": 0.0, "state": {"board_size": 9, "positions": [[6, 4], [1, 4]], "goal_rows": [0, 8], "walls_remaining": [10, 10], "walls": {"horizontal": [], "vertical": []}, "current_player": 1, "turn": 3, "max_turns": 500, "done": false, "winner": null, "termination_reason": null}}, {"turn": 4, "player": 1, "action": {"type": "wall", "orientation": "H", "row": 0, "col": 3}, "status": "ok", "reason": "wall", "error": null, "elapsed": 0.031, "state": {"board_size": 9, "positions": [[6, 4], [1, 4]], "goal_rows": [0, 8], "walls_remaining": [10, 9], "walls": {"horizontal": [[0, 3]], "vertical": []}, "current_player": 0, "turn": 4, "max_turns": 500, "done": false, "winner": null, "termination_reason": null}}, {"turn": 5, "player": 0, "action": {"type": "move", "to": [5, 4]}, "status": "ok", "reason": "move", "error": null, "elapsed": 0.0, "state": {"board_size": 9, "positions": [[5, 4], [1, 4]], "goal_rows": [0, 8], "walls_remaining": [10, 9], "walls": {"horizontal": [[0, 3]], "vertical": []}, "current_player": 1, "turn": 5, "max_turns": 500, "done": false, "winner": null, "termination_reason": null}}, {"turn": 6, "player": 1, "action": {"type": "wall", "orientation": "H", "row": 0, "col": 5}, "status": "ok", "reason": "wall", "error": null, "elapsed": 0.032, "state": {"board_size": 9, "positions": [[5, 4], [1, 4]], "goal_rows": [0, 8], "walls_remaining": [10, 8], "walls": {"horizontal": [[0, 3], [0, 5]], "vertical": []}, "current_player": 0, "turn": 6, "max_turns": 500, "done": false, "winner": null, "termination_reason": null}}, {"turn": 7, "player": 0, "action": {"type": "move", "to": [4, 4]}, "status": "ok", "reason": "move", "error": null, "elapsed": 0.0, "state": {"board_size": 9, "positions": [[4, 4], [1, 4]], "goal_rows": [0, 8], "walls_remaining": [10, 8], "walls": {"horizontal": [[0, 3], [0, 5]], "vertical": []}, "current_player": 1, "turn": 7, "max_turns": 500, "done": false, "winner": null, "termination_reason": null}}, {"turn": 8, "player": 1, "action": {"type": "wall", "orientation": "H", "row": 0, "col": 1}, "status": "ok", "reason": "wall", "error": null, "elapsed": 0.031, "state": {"board_size": 9, "positions": [[4, 4], [1, 4]], "goal_rows": [0, 8], "walls_remaining": [10, 7], "walls": {"horizontal": [[0, 1], [0, 3], [0, 5]], "vertical": []}, "current_player": 0, "turn": 8, "max_turns": 500, "done": false, "winner": null, "termination_reason": null}}, {"turn": 9, "player": 0, "action": {"type": "move", "to": [3, 4]}, "status": "ok", "reason": "move", "error": null, "elapsed": 0.0, "state": {"board_size": 9, "positions": [[3, 4], [1, 4]], "goal_rows": [0, 8], "walls_remaining": [10, 7], "walls": {"horizontal": [[0, 1], [0, 3], [0, 5]], "vertical": []}, "current_player": 1, "turn": 9, "max_turns": 500, "done": false, "winner": null, "termination_reason": null}}, {"turn": 10, "player": 1, "action": {"type": "wall", "orientation": "H", "row": 0, "col": 7}, "status": "ok", "reason": "wall", "error": null, "elapsed": 0.032, "state": {"board_size": 9, "positions": [[3, 4], [1, 4]], "goal_rows": [0, 8], "walls_remaining": [10, 6], "walls": {"horizontal": [[0, 1], [0, 3], [0, 5], [0, 7]], "vertical": []}, "current_player": 0, "turn": 10, "max_turns": 500, "done": false, "winner": null, "termination_reason": null}}, {"turn": 11, "player": 0, "action": {"type": "move", "to": [2, 4]}, "status": "ok", "reason": "move", "error": null, "elapsed": 0.0, "state": {"board_size": 9, "positions": [[2, 4], [1, 4]], "goal_rows": [0, 8], "walls_remaining": [10, 6], "walls": {"horizontal": [[0, 1], [0, 3], [0, 5], [0, 7]], "vertical": []}, "current_player": 1, "turn": 11, "max_turns": 500, "done": false, "winner": null, "termination_reason": null}}, {"turn": 12, "player": 1, "action": {"type": "wall", "orientation": "V", "row": 1, "col": 0}, "status": "ok", "reason": "wall", "error": null, "elapsed": 0.016, "state": {"board_size": 9, "positions": [[2, 4], [1, 4]], "goal_rows": [0, 8], "walls_remaining": [10, 5], "walls": {"horizontal": [[0, 1], [0, 3], [0, 5], [0, 7]], "vertical": [[1, 0]]}, "current_player": 0, "turn": 12, "max_turns": 500, "done": false, "winner": null, "termination_reason": null}}, {"turn": 13, "player": 0, "action": {"type": "move", "to": [2, 3]}, "status": "ok", "reason": "move", "error": null, "elapsed": 0.0, "state": {"board_size": 9, "positions": [[2, 3], [1, 4]], "goal_rows": [0, 8], "walls_remaining": [10, 5], "walls": {"horizontal": [[0, 1], [0, 3], [0, 5], [0, 7]], "vertical": [[1, 0]]}, "current_player": 1, "turn": 13, "max_turns": 500, "done": false, "winner": null, "termination_reason": null}}, {"turn": 14, "player": 1, "action": {"type": "wall", "orientation": "V", "row": 3, "col": 0}, "status": "ok", "reason": "wall", "error": null, "elapsed": 0.031, "state": {"board_size": 9, "positions": [[2, 3], [1, 4]], "goal_rows": [0, 8], "walls_remaining": [10, 4], "walls": {"horizontal": [[0, 1], [0, 3], [0, 5], [0, 7]], "vertical": [[1, 0], [3, 0]]}, "current_player": 0, "turn": 14, "max_turns": 500, "done": false, "winner": null, "termination_reason": null}}, {"turn": 15, "player": 0, "action": {"type": "move", "to": [2, 2]}, "status": "ok", "reason": "move", "error": null, "elapsed": 0.0, "state": {"board_size": 9, "positions": [[2, 2], [1, 4]], "goal_rows": [0, 8], "walls_remaining": [10, 4], "walls": {"horizontal": [[0, 1], [0, 3], [0, 5], [0, 7]], "vertical": [[1, 0], [3, 0]]}, "current_player": 1, "turn": 15, "max_turns": 500, "done": false, "winner": null, "termination_reason": null}}, {"turn": 16, "player": 1, "action": {"type": "move", "to": [2, 4]}, "status": "ok", "reason": "move", "error": null, "elapsed": 0.0, "state": {"board_size": 9, "positions": [[2, 2], [2, 4]], "goal_rows": [0, 8], "walls_remaining": [10, 4], "walls": {"horizontal": [[0, 1], [0, 3], [0, 5], [0, 7]], "vertical": [[1, 0], [3, 0]]}, "current_player": 0, "turn": 16, "max_turns": 500, "done": false, "winner": null, "termination_reason": null}}, {"turn": 17, "player": 0, "action": {"type": "move", "to": [2, 1]}, "status": "ok", "reason": "move", "error": null, "elapsed": 0.0, "state": {"board_size": 9, "positions": [[2, 1], [2, 4]], "goal_rows": [0, 8], "walls_remaining": [10, 4], "walls": {"horizontal": [[0, 1], [0, 3], [0, 5], [0, 7]], "vertical": [[1, 0], [3, 0]]}, "current_player": 1, "turn": 17, "max_turns": 500, "done": false, "winner": null, "termination_reason": null}}, {"turn": 18, "player": 1, "action": {"type": "move", "to": [3, 4]}, "status": "ok", "reason": "move", "error": null, "elapsed": 0.0, "state": {"board_size": 9, "positions": [[2, 1], [3, 4]], "goal_rows": [0, 8], "walls_remaining": [10, 4], "walls": {"horizontal": [[0, 1], [0, 3], [0, 5], [0, 7]], "vertical": [[1, 0], [3, 0]]}, "current_player": 0, "turn": 18, "max_turns": 500, "done": false, "winner": null, "termination_reason": null}}, {"turn": 19, "player": 0, "action": {"type": "move", "to": [3, 1]}, "status": "ok", "reason": "move", "error": null, "elapsed": 0.0, "state": {"board_size": 9, "positions": [[3, 1], [3, 4]], "goal_rows": [0, 8], "walls_remaining": [10, 4], "walls": {"horizontal": [[0, 1], [0, 3], [0, 5], [0, 7]], "vertical": [[1, 0], [3, 0]]}, "current_player": 1, "turn": 19, "max_turns": 500, "done": false, "winner": null, "termination_reason": null}}, {"turn": 20, "player": 1, "action": {"type": "move", "to": [4, 4]}, "status": "ok", "reason": "move", "error": null, "elapsed": 0.0, "state": {"board_size": 9, "positions": [[3, 1], [4, 4]], "goal_rows": [0, 8], "walls_remaining": [10, 4], "walls": {"horizontal": [[0, 1], [0, 3], [0, 5], [0, 7]], "vertical": [[1, 0], [3, 0]]}, "current_player": 0, "turn": 20, "max_turns": 500, "done": false, "winner": null, "termination_reason": null}}, {"turn": 21, "player": 0, "action": {"type": "move", "to": [4, 1]}, "status": "ok", "reason": "move", "error": null, "elapsed": 0.0, "state": {"board_size": 9, "positions": [[4, 1], [4, 4]], "goal_rows": [0, 8], "walls_remaining": [10, 4], "walls": {"horizontal": [[0, 1], [0, 3], [0, 5], [0, 7]], "vertical": [[1, 0], [3, 0]]}, "current_player": 1, "turn": 21, "max_turns": 500, "done": false, "winner": null, "termination_reason": null}}, {"turn": 22, "player": 1, "action": {"type": "move", "to": [5, 4]}, "status": "ok", "reason": "move", "error": null, "elapsed": 0.0, "state": {"board_size": 9, "positions": [[4, 1], [5, 4]], "goal_rows": [0, 8], "walls_remaining": [10, 4], "walls": {"horizontal": [[0, 1], [0, 3], [0, 5], [0, 7]], "vertical": [[1, 0], [3, 0]]}, "current_player": 0, "turn": 22, "max_turns": 500, "done": false, "winner": null, "termination_reason": null}}, {"turn": 23, "player": 0, "action": {"type": "move", "to": [5, 1]}, "status": "ok", "reason": "move", "error": null, "elapsed": 0.016, "state": {"board_size": 9, "positions": [[5, 1], [5, 4]], "goal_rows": [0, 8], "walls_remaining": [10, 4], "walls": {"horizontal": [[0, 1], [0, 3], [0, 5], [0, 7]], "vertical": [[1, 0], [3, 0]]}, "current_player": 1, "turn": 23, "max_turns": 500, "done": false, "winner": null, "termination_reason": null}}, {"turn": 24, "player": 1, "action": {"type": "move", "to": [6, 4]}, "status": "ok", "reason": "move", "error": null, "elapsed": 0.0, "state": {"board_size": 9, "positions": [[5, 1], [6, 4]], "goal_rows": [0, 8], "walls_remaining": [10, 4], "walls": {"horizontal": [[0, 1], [0, 3], [0, 5], [0, 7]], "vertical": [[1, 0], [3, 0]]}, "current_player": 0, "turn": 24, "max_turns": 500, "done": false, "winner": null, "termination_reason": null}}, {"turn": 25, "player": 0, "action": {"type": "move", "to": [5, 0]}, "status": "ok", "reason": "move", "error": null, "elapsed": 0.0, "state": {"board_size": 9, "positions": [[5, 0], [6, 4]], "goal_rows": [0, 8], "walls_remaining": [10, 4], "walls": {"horizontal": [[0, 1], [0, 3], [0, 5], [0, 7]], "vertical": [[1, 0], [3, 0]]}, "current_player": 1, "turn": 25, "max_turns": 500, "done": false, "winner": null, "termination_reason": null}}, {"turn": 26, "player": 1, "action": {"type": "move", "to": [7, 4]}, "status": "ok", "reason": "move", "error": null, "elapsed": 0.016, "state": {"board_size": 9, "positions": [[5, 0], [7, 4]], "goal_rows": [0, 8], "walls_remaining": [10, 4], "walls": {"horizontal": [[0, 1], [0, 3], [0, 5], [0, 7]], "vertical": [[1, 0], [3, 0]]}, "current_player": 0, "turn": 26, "max_turns": 500, "done": false, "winner": null, "termination_reason": null}}, {"turn": 27, "player": 0, "action": {"type": "move", "to": [4, 0]}, "status": "ok", "reason": "move", "error": null, "elapsed": 0.0, "state": {"board_size": 9, "positions": [[4, 0], [7, 4]], "goal_rows": [0, 8], "walls_remaining": [10, 4], "walls": {"horizontal": [[0, 1], [0, 3], [0, 5], [0, 7]], "vertical": [[1, 0], [3, 0]]}, "current_player": 1, "turn": 27, "max_turns": 500, "done": false, "winner": null, "termination_reason": null}}, {"turn": 28, "player": 1, "action": {"type": "move", "to": [8, 4]}, "status": "ok", "reason": "move", "error": null, "elapsed": 0.016, "state": {"board_size": 9, "positions": [[4, 0], [8, 4]], "goal_rows": [0, 8], "walls_remaining": [10, 4], "walls": {"horizontal": [[0, 1], [0, 3], [0, 5], [0, 7]], "vertical": [[1, 0], [3, 0]]}, "current_player": 0, "turn": 28, "max_turns": 500, "done": true, "winner": 1, "termination_reason": "goal"}}], "stats": [{"ok": 14, "pass": 0, "invalid": 0, "timeout": 0, "error": 0}, {"ok": 14, "pass": 0, "invalid": 0, "timeout": 0, "error": 0}], "winner": 1, "winner_name": "wall_builder", "reason": "goal", "total_turns": 28, "final_state": {"board_size": 9, "positions": [[4, 0], [8, 4]], "goal_rows": [0, 8], "walls_remaining": [10, 4], "walls": {"horizontal": [[0, 1], [0, 3], [0, 5], [0, 7]], "vertical": [[1, 0], [3, 0]]}, "current_player": 0, "turn": 28, "max_turns": 500, "done": true, "winner": 1, "termination_reason": "goal"}}</script>
+
+  <script>
+    const S = 48; // Cell size
+    const G = 12; // Wall gap
+    const P = 6;  // Padding
+    const BOARD_SIZE = 9;
+
+    function getCellCoords(r, c) {
+      return {
+        x: P + c * (S + G),
+        y: P + r * (S + G)
+      };
+    }
+
+    function initStaticBoard() {
+      const cellsLayer = document.getElementById('cells-layer');
+      cellsLayer.innerHTML = '';
+
+      for (let r = 0; r < BOARD_SIZE; r++) {
+        for (let c = 0; c < BOARD_SIZE; c++) {
+          const { x, y } = getCellCoords(r, c);
+          const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+          rect.setAttribute('x', x);
+          rect.setAttribute('y', y);
+          rect.setAttribute('width', S);
+          rect.setAttribute('height', S);
+          let cls = 'cell';
+          if (r === 0) cls += ' p0-goal';
+          if (r === 8) cls += ' p1-goal';
+          rect.setAttribute('class', cls);
+          cellsLayer.appendChild(rect);
+        }
+      }
+    }
+
+    let matchData = null;
+    let currentStep = 0;
+    let playTimer = null;
+
+    function loadMatch(data) {
+      matchData = data;
+      currentStep = 0;
+      pause();
+
+      document.getElementById('name-p0').textContent = data.players[0].name;
+      document.getElementById('name-p1').textContent = data.players[1].name;
+
+      const totalTurns = data.turns.length;
+      const slider = document.getElementById('turn-slider');
+      slider.max = totalTurns;
+      slider.value = 0;
+
+      renderStep(0);
+    }
+
+    function renderStep(step) {
+      currentStep = step;
+      document.getElementById('turn-slider').value = step;
+
+      let state, lastAction = null, playerActing = 0;
+      if (step === 0) {
+        state = matchData.initial_state;
+        document.getElementById('action-desc').textContent = 'Bắt đầu ván đấu';
+      } else {
+        const turnRecord = matchData.turns[step - 1];
+        state = turnRecord.state;
+        lastAction = turnRecord.action;
+        playerActing = turnRecord.player;
+
+        const pName = matchData.players[playerActing].name;
+        if (lastAction.type === 'move') {
+          document.getElementById('action-desc').textContent = `P${playerActing} (${pName}) di chuyển tới [${lastAction.to[0]}, ${lastAction.to[1]}]`;
+        } else if (lastAction.type === 'wall') {
+          const ori = lastAction.orientation === 'H' ? 'Ngang' : 'Dọc';
+          document.getElementById('action-desc').textContent = `P${playerActing} (${pName}) đặt tường ${ori} tại (${lastAction.row}, ${lastAction.col})`;
+        } else {
+          document.getElementById('action-desc').textContent = `P${playerActing} (${pName}) nhường lượt (Pass)`;
+        }
+      }
+
+      document.getElementById('turn-indicator').textContent = `${step} / ${matchData.turns.length}`;
+
+      // Update Player Cards
+      const p0Pos = state.positions[0];
+      const p1Pos = state.positions[1];
+      document.getElementById('pos-p0').textContent = `[${p0Pos[0]}, ${p0Pos[1]}]`;
+      document.getElementById('pos-p1').textContent = `[${p1Pos[0]}, ${p1Pos[1]}]`;
+
+      const w0 = state.walls_remaining[0];
+      const w1 = state.walls_remaining[1];
+      document.getElementById('walls-count-p0').textContent = w0;
+      document.getElementById('walls-count-p1').textContent = w1;
+
+      renderWallPips('walls-bar-p0', w0);
+      renderWallPips('walls-bar-p1', w1);
+
+      // Active player highlight
+      const card0 = document.getElementById('card-p0');
+      const card1 = document.getElementById('card-p1');
+      card0.classList.toggle('active-turn', state.current_player === 0 && !state.done);
+      card1.classList.toggle('active-turn', state.current_player === 1 && !state.done);
+
+      // Winner Badge
+      const winnerBadge = document.getElementById('winner-badge');
+      if (state.done) {
+        winnerBadge.style.display = 'inline-block';
+        if (state.winner === 0) {
+          winnerBadge.className = 'winner-badge winner-p0';
+          winnerBadge.textContent = `Thắng: P0 ${matchData.players[0].name}`;
+        } else if (state.winner === 1) {
+          winnerBadge.className = 'winner-badge winner-p1';
+          winnerBadge.textContent = `Thắng: P1 ${matchData.players[1].name}`;
+        } else {
+          winnerBadge.className = 'winner-badge winner-draw';
+          winnerBadge.textContent = 'Hòa';
+        }
+      } else {
+        winnerBadge.style.display = 'none';
+      }
+
+      // Move Pawns
+      const p0Center = getCellCoords(p0Pos[0], p0Pos[1]);
+      const p1Center = getCellCoords(p1Pos[0], p1Pos[1]);
+
+      const pawn0 = document.getElementById('pawn-0');
+      const pawn0Text = document.getElementById('pawn-0-text');
+      pawn0.setAttribute('cx', p0Center.x + S / 2);
+      pawn0.setAttribute('cy', p0Center.y + S / 2);
+      pawn0Text.setAttribute('x', p0Center.x + S / 2);
+      pawn0Text.setAttribute('y', p0Center.y + S / 2);
+
+      const pawn1 = document.getElementById('pawn-1');
+      const pawn1Text = document.getElementById('pawn-1-text');
+      pawn1.setAttribute('cx', p1Center.x + S / 2);
+      pawn1.setAttribute('cy', p1Center.y + S / 2);
+      pawn1Text.setAttribute('x', p1Center.x + S / 2);
+      pawn1Text.setAttribute('y', p1Center.y + S / 2);
+
+      // Render Walls
+      const wallsLayer = document.getElementById('walls-layer');
+      wallsLayer.innerHTML = '';
+
+      // Horizontal walls
+      state.walls.horizontal.forEach(([r, c]) => {
+        const { x, y } = getCellCoords(r, c);
+        const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+        rect.setAttribute('x', x);
+        rect.setAttribute('y', y + S);
+        rect.setAttribute('width', 2 * S + G);
+        rect.setAttribute('height', G);
+        let cls = 'wall';
+        if (lastAction && lastAction.type === 'wall' && lastAction.orientation === 'H' && lastAction.row === r && lastAction.col === c) {
+          cls += ' new-wall';
+        }
+        rect.setAttribute('class', cls);
+        wallsLayer.appendChild(rect);
+      });
+
+      // Vertical walls
+      state.walls.vertical.forEach(([r, c]) => {
+        const { x, y } = getCellCoords(r, c);
+        const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+        rect.setAttribute('x', x + S);
+        rect.setAttribute('y', y);
+        rect.setAttribute('width', G);
+        rect.setAttribute('height', 2 * S + G);
+        let cls = 'wall';
+        if (lastAction && lastAction.type === 'wall' && lastAction.orientation === 'V' && lastAction.row === r && lastAction.col === c) {
+          cls += ' new-wall';
+        }
+        rect.setAttribute('class', cls);
+        wallsLayer.appendChild(rect);
+      });
+    }
+
+    function renderWallPips(containerId, count) {
+      const container = document.getElementById(containerId);
+      container.innerHTML = '';
+      for (let i = 0; i < 10; i++) {
+        const pip = document.createElement('div');
+        pip.className = 'wall-pip' + (i < count ? ' available' : '');
+        container.appendChild(pip);
+      }
+    }
+
+    function play() {
+      if (playTimer) return;
+      document.getElementById('btn-play').textContent = '⏸ Pause';
+      const speed = parseInt(document.getElementById('speed-select').value, 10);
+      playTimer = setInterval(() => {
+        if (currentStep < matchData.turns.length) {
+          renderStep(currentStep + 1);
+        } else {
+          pause();
+        }
+      }, speed);
+    }
+
+    function pause() {
+      if (playTimer) {
+        clearInterval(playTimer);
+        playTimer = null;
+      }
+      document.getElementById('btn-play').textContent = '▶ Play';
+    }
+
+    function togglePlay() {
+      if (playTimer) pause();
+      else play();
+    }
+
+    // Event Listeners
+    document.getElementById('btn-play').addEventListener('click', togglePlay);
+    document.getElementById('btn-prev').addEventListener('click', () => {
+      pause();
+      if (currentStep > 0) renderStep(currentStep - 1);
+    });
+    document.getElementById('btn-next').addEventListener('click', () => {
+      pause();
+      if (currentStep < matchData.turns.length) renderStep(currentStep + 1);
+    });
+    document.getElementById('btn-start').addEventListener('click', () => {
+      pause();
+      renderStep(0);
+    });
+    document.getElementById('btn-end').addEventListener('click', () => {
+      pause();
+      renderStep(matchData.turns.length);
+    });
+
+    document.getElementById('turn-slider').addEventListener('input', (e) => {
+      pause();
+      renderStep(parseInt(e.target.value, 10));
+    });
+
+    document.getElementById('speed-select').addEventListener('change', () => {
+      if (playTimer) {
+        pause();
+        play();
+      }
+    });
+
+    // File Input & Drag and Drop
+    document.getElementById('file-input').addEventListener('change', (e) => {
+      const file = e.target.files[0];
+      if (file) readFile(file);
+    });
+
+    window.addEventListener('dragover', (e) => e.preventDefault());
+    window.addEventListener('drop', (e) => {
+      e.preventDefault();
+      if (e.dataTransfer.files.length > 0) {
+        readFile(e.dataTransfer.files[0]);
+      }
+    });
+
+    function readFile(file) {
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        try {
+          const parsed = JSON.parse(e.target.result);
+          loadMatch(parsed);
+        } catch (err) {
+          alert('Không thể đọc file JSON: ' + err.message);
+        }
+      };
+      reader.readAsText(file);
+    }
+
+    // Keyboard Shortcuts
+    window.addEventListener('keydown', (e) => {
+      if (e.code === 'Space') {
+        e.preventDefault();
+        togglePlay();
+      } else if (e.code === 'ArrowLeft') {
+        pause();
+        if (currentStep > 0) renderStep(currentStep - 1);
+      } else if (e.code === 'ArrowRight') {
+        pause();
+        if (currentStep < matchData.turns.length) renderStep(currentStep + 1);
+      } else if (e.code === 'Home') {
+        pause();
+        renderStep(0);
+      } else if (e.code === 'End') {
+        pause();
+        renderStep(matchData.turns.length);
+      }
+    });
+
+    // Init
+    initStaticBoard();
+    const embedded = document.getElementById('embedded-match').textContent.trim();
+    if (embedded) {
+      try {
+        loadMatch(JSON.parse(embedded));
+      } catch (err) {
+        console.error(err);
+      }
+    }
+  </script>
+</body>
+</html>
