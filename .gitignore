@@ -11,6 +11,7 @@ __pycache__/
 # Logs & temporaries
 *.tmp
 logs/*.tmp
+logs/*.json
 logs/failures/
 logs/board_value_eval/
 
