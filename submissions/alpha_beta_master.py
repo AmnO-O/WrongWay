@@ -1,12 +1,15 @@
 """Alpha-Beta Master Agent for Wrongway Arena.
 
 Grandmaster-level Alpha-Beta Negamax engine faithfully ported and optimized
-from wrongway.app's tournament-winning architecture.
+from wrongway.app's tournament-winning architecture with Transposition Table (TT)
+and Principal Variation (PV) move ordering.
 
 Key Architectural Pillars:
 1. Critical Path Interdiction: BFS-guided shortest path DAG edge interdiction
    (restricts wall consideration from 128 to ~6-14 decisive placements).
 2. Deep Negamax Search with Alpha-Beta Pruning:
+   - Zobrist-hashed Transposition Table with EXACT/LOWER/UPPER bound pruning.
+   - Principal Variation (PV) move ordering: previously found best moves searched first.
    - Root search uses null-window / aspiration pruning for massive speedups.
    - Atomic iterative deepening: aborted depths are discarded cleanly so
      move rankings are never corrupted.
@@ -20,11 +23,11 @@ Key Architectural Pillars:
 4. Multi-Wall Trap & Defense Interception (botExtra / botPaare):
    - Proactively detects 2-wall traps and inserts counter-intersecting walls.
 5. Strict Time Budgeting:
-   - Dynamic 0.55s time allocation ensuring 100% compliant execution under 1.0s.
+   - Dynamic 0.65s time allocation ensuring 100% compliant execution under 1.0s.
 """
 
 from time import perf_counter
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 NUM_CELLS = 81
 NUM_WALL_SLOTS = 64
@@ -42,6 +45,24 @@ PARAM_TL = 6       # Search horizon along shortest path DAG
 PARAM_XP = 2       # Trap search ply threshold
 PARAM_TS = 3       # Trap pair candidate horizon
 PARAM_NM = 50.0    # Threshold for purposeful non-forward / wall moves
+
+# TT Bound flags
+FLAG_EXACT = 0
+FLAG_LOWER = 1
+FLAG_UPPER = 2
+
+# Deterministic Zobrist hashes (PRNG with fixed seed)
+_seed = 0x9E3779B9
+def _rand64():
+    global _seed
+    _seed = (_seed * 6364136223846793005 + 1442695040888963407) & 0xFFFFFFFFFFFFFFFF
+    return _seed
+
+ZOB_POS0 = [_rand64() for _ in range(NUM_CELLS)]
+ZOB_POS1 = [_rand64() for _ in range(NUM_CELLS)]
+ZOB_HW = [_rand64() for _ in range(NUM_WALL_SLOTS)]
+ZOB_VW = [_rand64() for _ in range(NUM_WALL_SLOTS)]
+ZOB_TURN = _rand64()
 
 # Persistent memory across turns within a game
 _last_player_id = -1
@@ -493,17 +514,19 @@ def _get_extra_trap_walls(
 
 
 class AlphaBetaSearcher:
-    """Negamax Alpha-Beta engine with precise time management."""
+    """Negamax Alpha-Beta engine with Transposition Table and dynamic time cutoff."""
 
-    def __init__(self, time_limit: float = 0.55):
+    def __init__(self, time_limit: float = 0.65):
         self.time_limit = time_limit
         self.start_time = 0.0
         self.nodes = 0
         self.aborted = False
+        self.tt: Dict[int, Tuple[int, int, float, Any]] = {}
 
     def search(
         self,
         s: int,
+        zob: int,
         F0: List[int],
         F1: List[int],
         pos: List[int],
@@ -540,15 +563,39 @@ class AlphaBetaSearcher:
         if depth <= 0:
             return _evaluate_state(s, Fme[me], Fop[op], barr[s], barr[o])
 
-        # Prioritize moves advancing closest to goal
-        moves.sort(key=lambda cell: Fme[cell])
+        # Transposition Table lookup
+        orig_alpha = alpha
+        pv_move = None
+        tt_entry = self.tt.get(zob)
+        if tt_entry is not None:
+            tt_depth, tt_flag, tt_val, pv_move = tt_entry
+            if tt_depth >= depth:
+                if tt_flag == FLAG_EXACT:
+                    return tt_val
+                elif tt_flag == FLAG_LOWER and tt_val > alpha:
+                    alpha = tt_val
+                elif tt_flag == FLAG_UPPER and tt_val < beta:
+                    beta = tt_val
+                if alpha >= beta:
+                    return tt_val
+
         best = -float("inf")
+        best_move_key = None
+
+        # Sort moves: PV move first, then by distance to goal
+        if pv_move is not None and isinstance(pv_move, int) and pv_move in moves:
+            moves.remove(pv_move)
+            moves.insert(0, pv_move)
+        else:
+            moves.sort(key=lambda cell: Fme[cell])
 
         # 1. Search pawn moves
         for dest in moves:
             pos[s] = dest
+            # Zobrist update for pawn move
+            next_zob = zob ^ (ZOB_POS0[me] ^ ZOB_POS0[dest] if s == 0 else ZOB_POS1[me] ^ ZOB_POS1[dest]) ^ ZOB_TURN
             val = -self.search(
-                o, F0, F1, pos, goals, barr, dn, rt, hw, vw, depth - 1, -beta, -alpha, ply + 1
+                o, next_zob, F0, F1, pos, goals, barr, dn, rt, hw, vw, depth - 1, -beta, -alpha, ply + 1
             )
             pos[s] = me
 
@@ -556,10 +603,11 @@ class AlphaBetaSearcher:
                 return 0.0
             if val > best:
                 best = val
+                best_move_key = dest
                 if val > alpha:
                     alpha = val
                     if alpha >= beta:
-                        return best
+                        break
 
         # 2. Search tactical wall moves
         if barr[s] > 0 and alpha < beta:
@@ -570,48 +618,71 @@ class AlphaBetaSearcher:
 
             seen_wall_indices = set()
             for w in scored_walls:
-                seen_wall_indices.add(w["idx"])
-                _toggle_wall_idx(w["idx"], 1, dn, rt, hw, vw)
+                w_idx = w["idx"]
+                seen_wall_indices.add(w_idx)
+                _toggle_wall_idx(w_idx, 1, dn, rt, hw, vw)
                 barr[s] -= 1
+                
+                wall_zob = ZOB_HW[w_idx] if w_idx < 64 else ZOB_VW[w_idx - 64]
+                next_zob = zob ^ wall_zob ^ ZOB_TURN
+                
                 val = -self.search(
-                    o, w["f0"], w["f1"], pos, goals, barr, dn, rt, hw, vw, depth - 1, -beta, -alpha, ply + 1
+                    o, next_zob, w["f0"], w["f1"], pos, goals, barr, dn, rt, hw, vw, depth - 1, -beta, -alpha, ply + 1
                 )
                 barr[s] += 1
-                _toggle_wall_idx(w["idx"], -1, dn, rt, hw, vw)
+                _toggle_wall_idx(w_idx, -1, dn, rt, hw, vw)
 
                 if self.aborted:
                     return 0.0
                 if val > best:
                     best = val
+                    best_move_key = ("W", w_idx)
                     if val > alpha:
                         alpha = val
                         if alpha >= beta:
-                            return best
+                            break
 
             # Trap defense search (only at early plies)
             if ply <= PARAM_XP and depth >= 2 and alpha < beta:
                 extras = _get_extra_trap_walls(s, F0, F1, pos, goals, dn, rt, hw, vw)
                 for ex in extras:
-                    if ex["idx"] in seen_wall_indices:
+                    ex_idx = ex["idx"]
+                    if ex_idx in seen_wall_indices:
                         continue
-                    _toggle_wall_idx(ex["idx"], 1, dn, rt, hw, vw)
+                    _toggle_wall_idx(ex_idx, 1, dn, rt, hw, vw)
                     barr[s] -= 1
+                    wall_zob = ZOB_HW[ex_idx] if ex_idx < 64 else ZOB_VW[ex_idx - 64]
+                    next_zob = zob ^ wall_zob ^ ZOB_TURN
+                    
                     val = -self.search(
-                        o, ex["f0"], ex["f1"], pos, goals, barr, dn, rt, hw, vw, depth - 1, -beta, -alpha, ply + 1
+                        o, next_zob, ex["f0"], ex["f1"], pos, goals, barr, dn, rt, hw, vw, depth - 1, -beta, -alpha, ply + 1
                     )
                     barr[s] += 1
-                    _toggle_wall_idx(ex["idx"], -1, dn, rt, hw, vw)
+                    _toggle_wall_idx(ex_idx, -1, dn, rt, hw, vw)
 
                     if self.aborted:
                         return 0.0
                     if val > best:
                         best = val
+                        best_move_key = ("W", ex_idx)
                         if val > alpha:
                             alpha = val
                             if alpha >= beta:
-                                return best
+                                break
 
-        return _evaluate_state(s, Fme[me], Fop[op], barr[s], barr[o]) if best == -float("inf") else best
+        result_val = _evaluate_state(s, Fme[me], Fop[op], barr[s], barr[o]) if best == -float("inf") else best
+
+        # Store in TT
+        if not self.aborted:
+            if result_val <= orig_alpha:
+                flag = FLAG_UPPER
+            elif result_val >= beta:
+                flag = FLAG_LOWER
+            else:
+                flag = FLAG_EXACT
+            self.tt[zob] = (depth, flag, result_val, best_move_key)
+
+        return result_val
 
 
 def choose_action(observation: Dict[str, Any]) -> Dict[str, Any]:
@@ -640,10 +711,14 @@ def choose_action(observation: Dict[str, Any]) -> Dict[str, Any]:
     hw = [0] * NUM_WALL_SLOTS
     vw = [0] * NUM_WALL_SLOTS
 
+    zob = ZOB_POS0[my_pos] ^ ZOB_POS1[opp_pos]
+
     for r, c in observation["walls"]["horizontal"]:
         _toggle_wall(0, r, c, 1, dn, rt, hw, vw)
+        zob ^= ZOB_HW[r * 8 + c]
     for r, c in observation["walls"]["vertical"]:
         _toggle_wall(1, r, c, 1, dn, rt, hw, vw)
+        zob ^= ZOB_VW[r * 8 + c]
 
     pos = [my_pos, opp_pos]
     goals = [my_goal, opp_goal]
@@ -735,14 +810,14 @@ def choose_action(observation: Dict[str, Any]) -> Dict[str, Any]:
         best_c = legal_pawn_moves[0]
         return {"type": "move", "to": [best_c // 9, best_c % 9]}
 
-    # Iterative Deepening with Strict Atomic Depth Commits and Aspiration Pruning
-    searcher = AlphaBetaSearcher(time_limit=0.55)
+    # Iterative Deepening with Strict Atomic Depth Commits and TT
+    searcher = AlphaBetaSearcher(time_limit=0.65)
     searcher.start_time = start_time
     completed_depth = 0
 
-    for depth in range(1, 12):
+    for depth in range(1, 14):
         elapsed = perf_counter() - start_time
-        if elapsed > 0.30:
+        if elapsed > 0.35:
             break
 
         depth_best = -float("inf")
@@ -754,16 +829,19 @@ def choose_action(observation: Dict[str, Any]) -> Dict[str, Any]:
 
             if m["type"] == "move":
                 pos[0] = m["dest"]
+                next_zob = zob ^ (ZOB_POS0[my_pos] ^ ZOB_POS0[m["dest"]]) ^ ZOB_TURN
                 sc = -searcher.search(
-                    1, m["f0"], m["f1"], pos, goals, barr, dn, rt, hw, vw, depth - 1, -float("inf"), -a, 1
+                    1, next_zob, m["f0"], m["f1"], pos, goals, barr, dn, rt, hw, vw, depth - 1, -float("inf"), -a, 1
                 )
                 pos[0] = my_pos
             else:
                 w_idx = m["wall_idx"]
                 _toggle_wall_idx(w_idx, 1, dn, rt, hw, vw)
                 barr[0] -= 1
+                wall_zob = ZOB_HW[w_idx] if w_idx < 64 else ZOB_VW[w_idx - 64]
+                next_zob = zob ^ wall_zob ^ ZOB_TURN
                 sc = -searcher.search(
-                    1, m["f0"], m["f1"], pos, goals, barr, dn, rt, hw, vw, depth - 1, -float("inf"), -a, 1
+                    1, next_zob, m["f0"], m["f1"], pos, goals, barr, dn, rt, hw, vw, depth - 1, -float("inf"), -a, 1
                 )
                 barr[0] += 1
                 _toggle_wall_idx(w_idx, -1, dn, rt, hw, vw)
@@ -817,7 +895,6 @@ def choose_action(observation: Dict[str, Any]) -> Dict[str, Any]:
     if not chosen["is_forward"]:
         raw_chosen = chosen["ok"] - chosen["bonus"]
         if vorn > -float("inf") and raw_chosen < vorn + PARAM_NM:
-            # Fall back to best forward move
             for m in root_moves:
                 if m["type"] == "move" and m["is_forward"]:
                     chosen = m
