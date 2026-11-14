@@ -20,3 +20,8 @@ logs/board_value_eval/
 Thumbs.db
 .vscode/
 .idea/
+
+# Large binary datasets
+*.npz
+training/backup_all/
+training/backup_v1/
