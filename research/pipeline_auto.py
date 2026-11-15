@@ -108,18 +108,21 @@ def main():
     output = proc.stdout
     print(output)
 
-    # Parse win rate
+    # Parse final tournament summary line strictly
     accepted = False
-    for line in output.splitlines():
-        if "score" in line and "Elo" in line:
-            import re
-            m = re.search(r"W\s*(\d+)\s*D\s*(\d+)\s*L\s*(\d+)\s*score\s*([\d\.]+)", line)
-            if m:
-                w, d, l, score = int(m.group(1)), int(m.group(2)), int(m.group(3)), float(m.group(4))
-                print(f"[+] Tournament Result: Wins={w}, Draws={d}, Losses={l} (Score={score:.3f})")
-                if score > 0.50:
-                    accepted = True
-                break
+    import re
+    # We look for the summary line: "W <w>  D <d>  L <l>   score <score>   Elo <elo>"
+    # which appears at the bottom after the progress lines
+    matches = re.findall(r"W\s+(\d+)\s+D\s+(\d+)\s+L\s+(\d+)\s+score\s+([\d\.]+)\s+Elo\s+([+\-]?\d+)", output)
+    if matches:
+        last_match = matches[-1] # Strictly the final line, not intermediate progress!
+        w, d, l, score, elo = int(last_match[0]), int(last_match[1]), int(last_match[2]), float(last_match[3]), int(last_match[4])
+        print(f"[+] Final Verification Summary: Wins={w}, Draws={d}, Losses={l} | Score={score:.3f} | Elo={elo:+d}")
+        # Strictly accept ONLY if it scored more than 50% (Win strictly > Loss)
+        if score > 0.50 and w > l:
+            accepted = True
+    else:
+        print("[!] Warning: Could not parse final tournament summary.")
 
     final_eval = champion_eval
     if accepted:
