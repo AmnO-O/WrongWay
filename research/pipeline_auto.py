@@ -41,6 +41,7 @@ def main():
     parser = argparse.ArgumentParser(description="End-to-End Quoridor Pipeline")
     parser.add_argument("--games", type=int, default=1200, help="Number of rollout games (default: 1200)")
     parser.add_argument("--workers", type=int, default=12, help="CPU workers (default: 12)")
+    parser.add_argument("--time", type=float, default=0.1, help="Thinking time per move in rollouts (default: 0.1s)")
     parser.add_argument("--mssv", type=str, default="champion_submission", help="Student ID for final output")
     parser.add_argument("--opp-ratio", type=float, default=0.50, help="Ratio vs WebBot Hard (default: 0.50)")
     args = parser.parse_args()
@@ -70,7 +71,7 @@ def main():
         "--opp-ratio", str(args.opp_ratio),
         "--games", str(args.games),
         "--workers", str(args.workers),
-        "--time", "0.1",
+        "--time", str(args.time),
         "--out", data_out
     ]
     if not run_step(step1_cmd, f"STAGE 1: Rollout {args.games} Diverse Self-Play Games"):
