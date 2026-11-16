@@ -59,3 +59,23 @@ engine's (pawn moves, critical walls, wall scoring, trap pairs, eval); 0 illegal
 end-to-end. Equal-time (0.1 s) match, new vs relative_hybrid_master: 38 W / 1 D / 21 L (score 0.64, ~+100 Elo,
 95% CI +14..+203). NOT verified: anything on your real environment, at the full 1 s budget, or the fitted/tuned
 weights (the pipeline was only smoke-tested on 60 games of data).
+
+---
+## Update: v3 (built from your strongest bot) + one-command loop
+`quoridor_agent_v3.py` = your bot (your fitted EVAL_W kept) with three changes:
+* wider wall candidates per node (K/K1/KD 6/4/3 -> 8/5/4)  <- the change that mattered in my tests
+* a partly searched iteration is accepted once every forward pawn move was searched, and the next
+  iteration starts when TF x (last iteration time) still fits (PA=1, TF=0.5)
+* optional leaf threat extension (XT) - tested neutral/negative, so OFF (XT=0)
+
+Quick check on your machine (real environment, real rules):
+```bash
+python arena_match.py --a quoridor_agent_v3.py --b <your current best>.py --games 400 --workers 12 --time 0.1 --sprt
+```
+Overnight loop (data -> refit eval -> SPSA -> gated at every step -> final check):
+```bash
+WORKERS=12 GAMES_DATA=3000 SPSA_ITERS=120 ./overnight.sh quoridor_agent_v3.py     # best file: run_*/best.py
+```
+Your bot's PARAMS were still the defaults, so SPSA has not been used on it yet.
+`pack_submission.py` now MERGES tuned params into the existing PARAMS block (the first version replaced
+the block and would have crashed the engine on keys it did not know - found by the smoke test, fixed).

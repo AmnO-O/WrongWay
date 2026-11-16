@@ -26,14 +26,17 @@ def main():
 
     src = open(a.agent, encoding="utf-8").read()
     if a.params:
-        p = json.load(open(a.params))
-        p = p.get("params", p)
-        items = ", ".join('"%s": %r' % (k, v) for k, v in p.items())
+        new_p = json.load(open(a.params))
+        new_p = new_p.get("params", new_p)
+        m0 = re.search(r"# <<PARAMS_BEGIN>>(.*?)# <<PARAMS_END>>", src, flags=re.S)
+        assert m0, "PARAMS markers not found"
+        ns = {}
+        exec(m0.group(1), ns)                       # current PARAMS of the agent file
+        merged = dict(ns["PARAMS"])
+        merged.update(new_p)                        # tuned keys override, the rest are kept
+        items = ", ".join('"%s": %r' % (k, v) for k, v in merged.items())
         block = "# <<PARAMS_BEGIN>>\nPARAMS = {%s}\n# <<PARAMS_END>>" % items
-        block = "\n".join(textwrap.wrap(block, 100, subsequent_indent="          ", break_long_words=False,
-                                        replace_whitespace=False)) if False else block
-        src, n = re.subn(r"# <<PARAMS_BEGIN>>.*?# <<PARAMS_END>>", lambda m: block, src, flags=re.S)
-        assert n == 1, "PARAMS markers not found"
+        src = re.sub(r"# <<PARAMS_BEGIN>>.*?# <<PARAMS_END>>", lambda m: block, src, flags=re.S)
     if a.eval:
         d = json.load(open(a.eval))
         w = d["EVAL_W"] if isinstance(d, dict) else d

@@ -21,7 +21,11 @@ Thumbs.db
 .vscode/
 .idea/
 
-# Large binary datasets
+# Large binary datasets & training artifacts
 *.npz
+data/
+run_*/
+eval_weights.json
+tuned_params.json
 training/backup_all/
 training/backup_v1/

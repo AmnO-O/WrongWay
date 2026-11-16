@@ -27,13 +27,13 @@ SPACE = {
     "KR": (0.0, 400.0, False),
     "VD": (0.0, 150.0, False),
     "NM": (0.0, 150.0, False),
-    "K": (2, 10, True),
+    "K": (3, 10, True),
     "K1": (2, 8, True),
-    "KD": (1, 6, True),
+    "KD": (2, 7, True),
     "TL": (3, 10, True),
     "XP": (0, 3, True),
     "TS": (2, 4, True),
-    "TF": (0.8, 3.5, False),
+    "TF": (0.2, 3.0, False),
 }
 
 
