@@ -72,6 +72,7 @@ def main():
         "--games", str(args.games),
         "--workers", str(args.workers),
         "--time", str(args.time),
+        "--max-turns", "500",
         "--out", data_out
     ]
     if not run_step(step1_cmd, f"STAGE 1: Rollout {args.games} Diverse Self-Play Games"):
@@ -97,12 +98,16 @@ def main():
         "--a", "research/quoridor_agent.py",
         "--a-eval", candidate_eval,
         "--b", "research/quoridor_agent.py",
-        "--games", "60",
+        "--games", "400",
         "--workers", str(args.workers),
-        "--time", "0.1"
+        "--time", "0.1",
+        "--max-turns", "500",
+        "--sprt",
+        "--elo0", "0",
+        "--elo1", "10"
     ]
     print("\n" + "=" * 72)
-    print("[*] STAGE 3: Strict 60-Game Validation Match (Candidate vs Champion)")
+    print("[*] STAGE 3: Strict 400-Game SPRT Validation Match (Candidate vs Champion)")
     print("=" * 72, flush=True)
 
     proc = subprocess.run([sys.executable] + match_cmd, cwd=str(ROOT), capture_output=True, text=True)
@@ -162,7 +167,8 @@ def main():
         "research/arena_match.py",
         "--a", out_py,
         "--b", "submissions/web_bot_hard.py",
-        "--games", "4"
+        "--games", "4",
+        "--max-turns", "500"
     ]
     print("\n" + "=" * 72)
     print(f"[*] STAGE 5: Final Verification Test vs WebBot Hard")

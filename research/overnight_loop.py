@@ -47,7 +47,7 @@ def run_cmd(cmd_list, log_path=None):
 def check_gate_sprt(cand_path, current_path, workers, time_limit, gate_games, log_path):
     log(f"SPRT GATE: {cand_path} vs {current_path} ({gate_games} games, time={time_limit}s)...", log_path)
     cmd = [
-        "research2/arena_match.py",
+        "research/arena_match.py",
         "--a", cand_path,
         "--b", current_path,
         "--games", str(gate_games),
@@ -55,7 +55,8 @@ def check_gate_sprt(cand_path, current_path, workers, time_limit, gate_games, lo
         "--time", str(time_limit),
         "--sprt",
         "--elo0", "0",
-        "--elo1", "10"
+        "--elo1", "10",
+        "--max-turns", "500"
     ]
     res = run_cmd(cmd, log_path)
     out = res.stdout or ""
@@ -80,14 +81,14 @@ def check_gate_sprt(cand_path, current_path, workers, time_limit, gate_games, lo
 
 def main():
     parser = argparse.ArgumentParser(description="Overnight Self-Optimization Loop")
-    parser.add_argument("--base", default="submissions/215020.py", help="Starting baseline agent")
+    parser.add_argument("--base", default="submissions/24125015.py", help="Starting baseline agent")
     parser.add_argument("--workers", type=int, default=12, help="CPU workers")
     parser.add_argument("--time", type=float, default=0.1, help="Per-move time for training")
     parser.add_argument("--games-data", type=int, default=2500, help="Self-play games for Stage A")
     parser.add_argument("--spsa-iters", type=int, default=80, help="SPSA iterations for Stage C")
     parser.add_argument("--spsa-games", type=int, default=120, help="Games per SPSA iteration")
     parser.add_argument("--gate-games", type=int, default=300, help="Max games for SPRT gate")
-    parser.add_argument("--mssv", default="215020", help="Final submission file name")
+    parser.add_argument("--mssv", default="24125015", help="Final submission file name")
     args = parser.parse_args()
 
     run_dir = f"run_{time.strftime('%Y%m%d_%H%M')}"
@@ -110,7 +111,7 @@ def main():
     log("\n[STAGE A] Generating Diverse Self-Play & WebBot Matches...", log_path)
     sp_data = f"{run_dir}/data/sp.npz"
     cmd_sp = [
-        "research2/gen_selfplay.py",
+        "research/gen_selfplay.py",
         "--agent", best_agent,
         "--opponent", "submissions/web_bot_hard.py",
         "--opp-ratio", "0.50",
@@ -129,7 +130,7 @@ def main():
     log("\n[STAGE B] Refitting 16 Evaluation Weights (Texel Tuning)...", log_path)
     eval_json = f"{run_dir}/eval_weights.json"
     cmd_fit = [
-        "research2/fit_eval.py",
+        "research/fit_eval.py",
         "--data", sp_data,
         "--agent", best_agent,
         "--blend", "0.5",
@@ -139,7 +140,7 @@ def main():
 
     cand_eval_py = f"{run_dir}/cand_eval.py"
     cmd_pack_eval = [
-        "research2/pack_submission.py",
+        "research/pack_submission.py",
         "--agent", best_agent,
         "--eval", eval_json,
         "--out", cand_eval_py
@@ -159,7 +160,7 @@ def main():
     log("\n[STAGE C] SPSA Tuning on 11 Search Parameters...", log_path)
     params_json = f"{run_dir}/tuned_params.json"
     cmd_spsa = [
-        "research2/spsa_tune.py",
+        "research/spsa_tune.py",
         "--agent", best_agent,
         "--iters", str(args.spsa_iters),
         "--games", str(args.spsa_games),
@@ -176,7 +177,7 @@ def main():
 
     cand_params_py = f"{run_dir}/cand_params.py"
     cmd_pack_params = [
-        "research2/pack_submission.py",
+        "research/pack_submission.py",
         "--agent", best_agent,
         "--params", params_json,
         "--out", cand_params_py
@@ -199,11 +200,12 @@ def main():
 
     log("\n[VERIFICATION] Playing 10-match final benchmark vs WebBot Hard at full 0.75s...", log_path)
     cmd_test = [
-        "research2/arena_match.py",
+        "research/arena_match.py",
         "--a", final_dest,
         "--b", "submissions/web_bot_hard.py",
         "--games", "10",
-        "--workers", str(args.workers)
+        "--workers", str(args.workers),
+        "--max-turns", "500"
     ]
     run_cmd(cmd_test, log_path)
 

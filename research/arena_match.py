@@ -227,6 +227,7 @@ def main():
     ap.add_argument("--b-params", default=None)
     ap.add_argument("--a-eval", default=None, help="JSON file with EVAL_W (or {'EVAL_W': [...]})")
     ap.add_argument("--b-eval", default=None)
+    ap.add_argument("--json", type=Path, default=None, help="write the full match summary here")
     a = ap.parse_args()
 
     def ev(x):
@@ -247,6 +248,15 @@ def main():
           (s["avg_plies"], {k: round(v) for k, v in s["time_mean_ms"].items()},
            {k: round(v) for k, v in s["time_max_ms"].items()}))
     print("illegal moves %s | engine errors %s   (both must be 0)" % (s["illegal"], s["errors"]))
+    if a.json:
+        a.json = Path(a.json)
+        a.json.parent.mkdir(parents=True, exist_ok=True)
+        s.update({"agent_a": a.a, "agent_b": a.b, "seed": a.seed,
+                  "time_limit": a.time, "max_turns": a.max_turns,
+                  "open_plies": a.open_plies, "games_requested": a.games,
+                  "timestamp": time.strftime("%Y-%m-%d %H:%M:%S")})
+        a.json.write_text(json.dumps(s, indent=1, default=str), encoding="utf-8")
+        print("json: %s" % a.json)
 
 
 if __name__ == "__main__":

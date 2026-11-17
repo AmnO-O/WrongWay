@@ -10,6 +10,9 @@ Design
   * Leaf evaluation = linear model over 16 O(1) features (EVAL_W), fitted offline (fit_eval.py).
   * Root = port of the proven 'botWurzel' logic (forward-drive bonus, oscillation penalty,
     null-window root pruning, atomic depth commit).
+  * v2/v3 changes vs the first kit: wider wall-candidate sets (K=8/K1=5/KD=4), a partly searched
+    iteration is accepted once all forward pawn moves were searched (PA=1) and the next iteration
+    is started whenever ~TF x the last iteration still fits, optional leaf threat extension (XT, off).
   * Everything is wrapped in try/except: on any internal error it falls back to a
     shortest-path step, so it can never crash the arena.
 
@@ -20,12 +23,14 @@ The two blocks between the BEGIN/END markers are rewritten by pack_submission.py
 from time import perf_counter
 
 # <<PARAMS_BEGIN>>
-PARAMS = {"WB": 40.0, "KR": 200.0, "VD": 60.0, "NM": 50.0,
-          "K": 6, "K1": 4, "KD": 3, "TL": 6, "XP": 2, "TS": 3, "TF": 2.2}
+PARAMS = {"WB": 34.48, "KR": 210.717, "VD": 54.255, "NM": 17.085, "K": 8, "K1": 5, "KD": 4, "TL": 6, "XP": 2, "TS": 3, "TF": 0.591, "XT": 0, "PA": 1, "WL": 1.281, "AW": 0.579, "PW": 0.12, "WT": 0.197}
 # <<PARAMS_END>>
 # <<EVAL_BEGIN>>
 EVAL_W = [-27.528, 94.729, 85.834, 47.713, 280.907, 73.887, -49.586, -6.522, -6.893, 76.755, -11.768, 35.182, -4.986, 4.237, -44.217, 71.311]
 # <<EVAL_END>>
+
+_DEFAULTS = {"WB": 40.0, "KR": 200.0, "VD": 60.0, "NM": 50.0, "K": 8, "K1": 5, "KD": 4, "TL": 6,
+             "XP": 2, "TS": 3, "TF": 0.5, "XT": 0, "PA": 1, "WL": 1.3, "AW": 0.5, "PW": 0.1, "WT": 0.0, "CD": 1, "CG": 2, "CN": 3}     # used for any key missing in PARAMS
 
 N_FEATS = 16
 TIME_HARD = 0.75      # seconds from entry of choose_action; the arena limit is 1.0 s
@@ -306,6 +311,28 @@ def evaluate(dMe, dOp, wMe, wOp, me, op):
 # ----------------------------------------------------------------------------
 # Search engine
 # ----------------------------------------------------------------------------
+_ADJ = []
+_WR = []
+_WC = []
+for _i in range(128):
+    _j = _i % 64
+    _WR.append(_j // 8 + 0.5)
+    _WC.append(_j % 8 + 0.5)
+    _a = []
+    if _i < 64:
+        _c = _i % 8
+        for _d in (-2, -1, 1, 2):
+            if 0 <= _c + _d <= 7:
+                _a.append(_i + _d)
+    else:
+        _r = (_i - 64) // 8
+        for _d in (-2, -1, 1, 2):
+            if 0 <= _r + _d <= 7:
+                _a.append(_i + 8 * _d)
+    _a.append((_i + 64) % 128)
+    _ADJ.append(_a)
+
+
 class Engine:
     def __init__(self):
         self.tt = {}
@@ -321,7 +348,8 @@ class Engine:
         self.aborted = False
         self.deadline = 0.0
         self.node_limit = 0
-        self.p = dict(PARAMS)
+        self.ext_ply = 0
+        self.p = dict(_DEFAULTS, **PARAMS)
 
     def clear(self):
         self.tt.clear()
@@ -352,6 +380,11 @@ class Engine:
         bD = self.bD
         bR = self.bR
         out = []
+        p = self.p
+        AW = p["AW"]
+        PW = p["PW"]
+        WT = p["WT"]
+        orow, ocol = divmod(op, 9)
         for idx in critical_walls(op, gO, m, tl):
             if W & CONF[idx]:
                 continue
@@ -362,7 +395,19 @@ class Engine:
             nS = dist(me, gS, nm)
             if nS >= 999:
                 continue
-            out.append(((nO - dO) - (nS - dS), idx, nO, nS))
+            sc = (nO - dO) - p["WL"] * (nS - dS)
+            if AW or PW or WT:
+                if AW:
+                    adj = 0
+                    for cf in _ADJ[idx]:
+                        if W >> cf & 1:
+                            adj += 1
+                    sc += AW * adj
+                if PW:
+                    sc -= PW * (abs(_WR[idx] - orow) + abs(_WC[idx] - ocol))
+                if WT:
+                    sc += WT * (nO - dO) * (nO - dO)
+            out.append((sc, idx, nO, nS))
         out.sort(reverse=True)
         return out[:kmax]
 
@@ -390,6 +435,49 @@ class Engine:
             self.toggle(x)
         pairs.sort(key=lambda t: t[0], reverse=True)
         return pairs[:max_n]
+
+    def chain_defense(self, s, dS):
+        """Opponent's likely next chain wall (touches a wall already on the board, hurts s by >= CG):
+        offer s the walls that occupy or cross that slot, if they do not slow s down."""
+        o = 1 - s
+        me = self.pos[s]
+        op = self.pos[o]
+        gS = self.goals[s]
+        gO = self.goals[o]
+        W = self.W
+        m0 = self.masks()
+        threats = []
+        for y in critical_walls(me, gS, m0, self.p["TL"]):
+            if W & CONF[y]:
+                continue
+            near = False
+            for cf in _ADJ[y]:
+                if W >> cf & 1:
+                    near = True
+                    break
+            if not near:
+                continue
+            nm = make_masks(self.bD ^ WALL_D[y], self.bR ^ WALL_R[y])
+            d = dist(me, gS, nm)
+            if 999 > d - dS >= self.p["CG"] and dist(op, gO, nm) < 999:
+                threats.append((d - dS, y))
+        threats.sort(reverse=True)
+        out = []
+        seen = set()
+        for g, y in threats[:self.p["CN"]]:
+            for slot in [y] + conflicting_slots(y):
+                if slot in seen or W & CONF[slot]:
+                    continue
+                seen.add(slot)
+                self.toggle(slot)
+                m = self.masks()
+                nO = dist(op, gO, m)
+                nS = dist(me, gS, m)
+                self.toggle(slot)
+                if nO >= 999 or nS >= 999 or nS > dS:
+                    continue
+                out.append((slot, nO, nS))
+        return out
 
     def extra_walls(self, s, dS):
         """Prophylactic walls that break the opponent's 2-wall traps against s."""
@@ -443,7 +531,9 @@ class Engine:
                 if d // 9 == gS:
                     return BOT_WIN - ply
         if depth <= 0:
-            return evaluate(dS, dO, barr[s], barr[o], me, op)
+            if dO > 1 or ply >= self.ext_ply:
+                return evaluate(dS, dO, barr[s], barr[o], me, op)
+            depth = 1          # opponent is one step from winning: resolve the threat first
         if moves is None:
             moves = pawn_moves(me, op, m)
 
@@ -532,9 +622,17 @@ class Engine:
                 if ex is None:
                     ex = self.extra_walls(s, dS)
                     self.xcache[key] = ex
+                if p["CD"]:
+                    ck = (key, 2)
+                    cd = self.xcache.get(ck)
+                    if cd is None:
+                        cd = self.chain_defense(s, dS)
+                        self.xcache[ck] = cd
+                    ex = ex + cd
                 for idx, nO, nS in ex:
                     if idx in seen:
                         continue
+                    seen.add(idx)
                     self.toggle(idx)
                     barr[s] -= 1
                     v = -self.search(o, nO, nS, depth - 1, -beta, -alpha, ply + 1)
@@ -564,7 +662,7 @@ class Engine:
     # --- root ---------------------------------------------------------------
     def decide(self, obs, t0):
         global LAST_INFO
-        p = self.p = dict(PARAMS)
+        p = self.p = dict(_DEFAULTS, **PARAMS)
         you = obs["you"]
         opp = obs["opponent"]
         me = you["position"][0] * 9 + you["position"][1]
@@ -637,7 +735,10 @@ class Engine:
                 seen.add(idx)
                 root.append({"t": "w", "dest": -1, "idx": idx, "dS": nO, "dO": nS, "bonus": p["WB"],
                              "s": 0.0, "ok": -INF, "exact": False, "fwd": False, "pri": gain - 100})
-            for idx, nO, nS in self.extra_walls(0, dMe):
+            rx = self.extra_walls(0, dMe)
+            if p["CD"]:
+                rx = rx + self.chain_defense(0, dMe)
+            for idx, nO, nS in rx:
                 if idx in seen or (allowed is not None and idx not in allowed):
                     continue
                 seen.add(idx)
@@ -650,17 +751,44 @@ class Engine:
             LAST_INFO = {"score": 0.0, "depth": 0, "nodes": 0, "root": []}
             return self._action(root[0], me, obs)
 
+        def pick(pool):
+            """Final choice among searched moves (pool sorted by score, best first)."""
+            best = pool[0]["ok"]
+            cand = [r for r in pool if r["ok"] >= best]
+            if any(r["t"] == "m" and r["fwd"] for r in cand):
+                cand = [r for r in cand if r["t"] == "w" or r["fwd"]]
+            chosen = cand[0]
+            vorn = -INF
+            for r in pool:
+                if r["t"] == "m" and r["fwd"]:
+                    raw = r["ok"] - r["bonus"]
+                    if raw > vorn:
+                        vorn = raw
+            if not chosen["fwd"] and vorn > -INF and (chosen["ok"] - chosen["bonus"]) < vorn + p["NM"]:
+                for r in pool:
+                    if r["t"] == "m" and r["fwd"]:
+                        chosen = r
+                        break
+            return chosen
+
         completed = 0
         last_iter = 0.0
+        choice = None
+        choice_score = 0.0
+        snap = []
+        partial = False
         for depth in range(1, 40):
             now = perf_counter()
             if depth > 1 and (now - t0) + p["TF"] * last_iter > TIME_HARD:
                 break
             it0 = now
+            self.ext_ply = depth + p["XT"]
             best_s = -INF
+            done = []
             for r in root:
                 if perf_counter() > self.deadline:
                     self.aborted = True
+                    break
                 a = -INF if (best_s == -INF or r["exact"]) else (best_s - r["bonus"] - 1.0)
                 if r["t"] == "m":
                     self.pos[0] = r["dest"]
@@ -677,39 +805,37 @@ class Engine:
                 if self.aborted:
                     break
                 r["s"] = sc + r["bonus"]
+                done.append(r)
                 if r["s"] > best_s:
                     best_s = r["s"]
             if self.aborted:
+                # accept a partly searched iteration if every forward pawn move was searched
+                if p["PA"] and completed >= 1 and done:
+                    ids = set(id(r) for r in done)
+                    if all(id(r) in ids for r in root if r["t"] == "m" and r["fwd"]):
+                        for r in done:
+                            r["ok"] = r["s"]
+                        done.sort(key=lambda r: r["ok"], reverse=True)
+                        choice = pick(done)
+                        choice_score = choice["ok"] - choice["bonus"]
+                        partial = True
                 break
             completed = depth
             last_iter = perf_counter() - it0
             for r in root:
                 r["ok"] = r["s"]
             root.sort(key=lambda r: r["ok"], reverse=True)
+            choice = pick(root)
+            choice_score = choice["ok"] - choice["bonus"]
+            snap = [(r["ok"], r["t"], r["dest"] if r["t"] == "m" else r["idx"]) for r in root]
             if abs(root[0]["ok"]) > BOT_WIN / 2.0:
                 break
 
-        if completed == 0:
+        if completed == 0 or choice is None:
             return _fallback(obs)
-        best = root[0]["ok"]
-        cand = [r for r in root if r["ok"] >= best]
-        if any(r["t"] == "m" and r["fwd"] for r in cand):
-            cand = [r for r in cand if r["t"] == "w" or r["fwd"]]
-        chosen = cand[0]
-        vorn = -INF
-        for r in root:
-            if r["t"] == "m" and r["fwd"]:
-                raw = r["ok"] - r["bonus"]
-                if raw > vorn:
-                    vorn = raw
-        if not chosen["fwd"] and vorn > -INF and (chosen["ok"] - chosen["bonus"]) < vorn + p["NM"]:
-            for r in root:
-                if r["t"] == "m" and r["fwd"]:
-                    chosen = r
-                    break
-        LAST_INFO = {"score": chosen["ok"] - chosen["bonus"], "depth": completed, "nodes": self.nodes,
-                     "root": [(r["ok"], r["t"], r["dest"] if r["t"] == "m" else r["idx"]) for r in root]}
-        return self._action(chosen, me, obs)
+        LAST_INFO = {"score": choice_score, "depth": completed, "nodes": self.nodes, "partial": partial,
+                     "root": snap}
+        return self._action(choice, me, obs)
 
     def _action(self, r, me, obs):
         _note_pos(obs, me)
@@ -780,8 +906,9 @@ def choose_action(observation):
 # ----------------------------------------------------------------------------
 def set_params(d):
     for k, v in d.items():
-        if k in PARAMS:
-            PARAMS[k] = type(PARAMS[k])(round(v)) if isinstance(PARAMS[k], int) else float(v)
+        if k in _DEFAULTS:
+            t = type(_DEFAULTS[k])
+            PARAMS[k] = int(round(v)) if t is int else float(v)
     _ENGINE.clear()
 
 

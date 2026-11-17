@@ -58,6 +58,7 @@ def main():
     ap.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 1))
     ap.add_argument("--time", type=float, default=0.1)
     ap.add_argument("--nodes", type=int, default=0)
+    ap.add_argument("--max-turns", type=int, default=500)
     ap.add_argument("--a0", type=float, default=0.12)
     ap.add_argument("--c0", type=float, default=0.15)
     ap.add_argument("--eval-every", type=int, default=20)
@@ -77,7 +78,7 @@ def main():
         d = json.load(open(a.eval))
         ev = d["EVAL_W"] if isinstance(d, dict) else d
 
-    cfg = {"time": a.time, "nodes": a.nodes, "open_plies": 4, "max_turns": 300}
+    cfg = {"time": a.time, "nodes": a.nodes, "open_plies": 4, "max_turns": a.max_turns}
     state = {"it": 0, "u": from_params(base), "hist": []}
     if os.path.exists(a.state):
         state = json.load(open(a.state))

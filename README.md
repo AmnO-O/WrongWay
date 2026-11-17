@@ -1,76 +1,93 @@
-# Wrongway Arena - Quoridor Grandmaster AI 🏆
+# Wrongway Arena — Quoridor agent
 
-Dự án phát triển tác tử AI (Agent) thi đấu cờ **Quoridor (Wrongway Arena)** đạt đẳng cấp Grandmaster, kết hợp giữa mạng nơ-ron học tăng cường qua chuyên gia (**DAgger Policy Network**) và thuật toán tìm kiếm đối kháng sâu (**Alpha-Beta Negamax với Transposition Table**).
+A single-file, pure-Python Quoridor agent for the Wrongway Arena assignment.
+The engine is a bitboard alpha-beta search with iterative deepening, a
+transposition table, critical-path wall generation and a tuned evaluation.
+The submission itself imports only the Python standard library.
 
----
+## Current state
 
-## 📌 Điểm nổi bật & Kiến trúc AI
+| File | Role |
+| --- | --- |
+| `submissions/24125015.py` | Official submission — v3 engine |
+| `research/quoridor_agent_v3.py` | Source of the official v3 engine |
+| `research/quoridor_agent_v6.py` | Next candidate (partial-results merge, `TF=1.0`), not yet gated |
+| `submissions/web_bot_hard.py` | Strong external reference (wrongway.app Hard, requires Node.js) |
+| `submissions/relative_hybrid_zip.py` | Strong pool opponent |
 
-Tác tử thi đấu chính thức nằm tại file **`submissions/relative_hybrid_zip.py`**:
-* **100% Python Standard Library:** Không phụ thuộc bất kỳ thư viện bên ngoài nào (`torch`, `numpy`,...) ở thời điểm nộp bài và chạy thi đấu.
-* **Đóng gói siêu nhẹ (314 KB):** Sử dụng kỹ thuật nén số thực nửa chính xác (`float16`) đóng gói qua `struct` + `zlib` + `base64`. Tốc độ import và giải nén chỉ mất **0.06 giây** (thấp hơn 80 lần so với giới hạn 5.0s).
-* **Thời gian ra quyết định:** Trung bình **`0.35s - 0.45s / nước`** (đảm bảo an toàn tuyệt đối dưới ngưỡng giới hạn 1.0 giây).
-* **Hiệu năng thực chiến vượt trội:**
-  * Thắng **85.0% (17/20 ván)** trước `alpha_beta_master`.
-  * **Thắng 100% tuyệt đối** khi cầm quân đi sau (**P1**) trước thuật toán Alpha-Beta truyền thống.
-  * Thắng trực tiếp **4/20 ván** trước Grandmaster Oracle quốc tế (`web_bot_hard` từ wrongway.app).
+v3 was promoted on 2026-11-17 after a 600-game real-time gate at 0.75 s
+(**+33.1 Elo [+5.3, +61.3]** vs the previous file), the pool gauntlet (no weak-bot
+regressions) and official compliance (max 766 ms, p99 766 ms, stdlib only).
+At the real budget it also beat `alpha_beta_master` (+70 Elo) and
+`relative_hybrid_zip` (+127 Elo) over 40 games each. The previous submission is backed
+up at `runs/20261117_003637/previous_24125015.py`; see `research/RESULTS.md` for the
+full experiment log.
 
----
+Fast time controls (0.1 s) are a regression screen, not a strength ranking: both pool
+bots above beat v3 at 0.1 s but lose clearly at 0.75 s.
 
-## 🏛️ Cấu trúc thư mục
-
-```text
-wrongway/
-├── README.md                    # Tài liệu hướng dẫn đồ án
-├── PROBLEM_STATEMENT.md         # Đề bài & Quy định giải đấu
-├── STUDENT_GUIDE.md             # Hướng dẫn chi tiết từ giảng viên
-├── arena.py                     # Arena chạy thi đấu chính thức
-├── benchmark.py                 # Công cụ đo lường hiệu năng
-├── environment.py               # Môi trường mô phỏng bàn cờ 9x9
-├── visualizer.py / viewer.html  # Xem trực quan trận đấu qua giao diện web
-│
-├── submissions/                 # Danh sách các bot thi đấu
-│   ├── relative_hybrid_zip.py   # 🥇 BẢN NỘP BÀI CHÍNH THỨC (314 KB, Mạnh nhất)
-│   ├── relative_hybrid_master.py# 🥈 Bản gốc mở rộng không nén (1.7 MB)
-│   ├── alpha_beta_master.py     # 🥉 Bot thuần tìm kiếm đồ thị BFS Alpha-Beta Depth 6
-│   ├── web_bot_hard.py          # 🏅 Grandmaster Bot chính thức từ wrongway.app
-│   ├── wrongway_champion.py     # 🎖️ Bot phản xạ nhanh dưới 0.1s
-│   └── [Bot mẫu BTC]           # greedy.py, random_agent.py, wall_builder.py, mcts_agent.py, TEMPLATE.py
-│
-└── training/                    # Quy trình huấn luyện & DAgger
-    ├── dataset_generator.py     # Bộ mã hóa 648 đặc trưng bàn cờ & BFS Distance Maps
-    ├── model.py                 # Định nghĩa kiến trúc PyTorch Policy MLP
-    ├── train.py                 # Pipeline thu thập DAgger song song & Train mạng nơ-ron
-    └── pure_web_relative_weights.py # Trọng số đã học từ siêu tập dữ liệu 85k mẫu
-```
-
----
-
-## ⚡ Hướng dẫn sử dụng
-
-### 1. Chạy trận đấu đối kháng (Arena)
-Chạy thử trận đấu giữa Bot chính thức (`relative_hybrid_zip`) và bot đối thủ:
+## Quick start
 
 ```bash
-# Trên Windows
-py -3 arena.py --player1 submissions/relative_hybrid_zip.py --player2 submissions/alpha_beta_master.py
+# Play one game (official arena, 1 s/action, 500 turns).
+py -3 arena.py --player1 submissions/24125015.py --player2 submissions/wall_builder.py --render
 
-# Xem giao diện trực quan trên trình duyệt (tự động tạo logs/match.json)
-py -3 arena.py --player1 submissions/relative_hybrid_zip.py --player2 submissions/greedy.py --log logs/match.json --render
+# Full champion-challenger pipeline: fast gate, real-time gate, gauntlet,
+# official compliance, and promotion only on a pass.
+py -3 research/pipeline.py \
+    --candidate research/quoridor_agent_v6.py \
+    --champion submissions/24125015.py \
+    --fast-games 400 --real-games 400 \
+    --pool-games 20 --compliance-games 10 \
+    --promote-on-pass
+
+# Standalone official compliance check.
+py -3 research/official_compliance.py \
+    --agent submissions/24125015.py \
+    --opponent submissions/web_bot_hard.py \
+    --games 10 --workers 4
 ```
 
-### 2. Huấn luyện lại mô hình (DAgger Training Pipeline)
-Nếu muốn tiếp tục tự động thu thập thêm ván đấu từ Grandmaster Oracle và cập nhật trọng số:
+See `research/README.md` for the training / tuning loop (self-play, Texel fit,
+SPSA, packaging) and `STUDENT_GUIDE.md` for the assignment rules.
+
+## Engine summary
+
+`research/quoridor_agent_v3.py` / `submissions/24125015.py`:
+
+- 9×9 board represented by two 81-bit wall masks; distances by bitboard BFS.
+- Negamax alpha-beta with iterative deepening and a persistent transposition table.
+- Wall candidates from the shortest-path DAG (critical-path interdiction), plus
+  two-wall trap detection and prophylactic defence.
+- Linear evaluation over 16 features, fitted offline; all weights are baked into
+  the submission.
+- `TIME_HARD = 0.75 s` from `choose_action` entry. The official deadline is 1.0 s;
+  the compliance checker must show `max < 0.9 s` and `p99 < 0.85 s`.
+- Any internal exception falls back to a shortest-path move, so a bug cannot
+  crash the arena or forfeit a turn.
+
+## Submission
+
+For Moodle, submit exactly one file named after your student ID, e.g.
+`24125015.py`. It must define `choose_action(observation)` and must not depend on
+files outside the submission. Use `research/pack_submission.py` to bake tuned
+parameters and evaluation weights into one file, then run the compliance check.
+
+## Training (offline)
+
+The older DAgger / RL experiments are not part of the runtime submission and are
+not required for the current engine. The useful tuning loop lives in `research/`:
 
 ```bash
-# Huấn luyện qua 50 ván đấu đối đầu đa tiến trình
-py -3 training/train.py 50
+py -3 research/gen_selfplay.py --agent research/quoridor_agent_v3.py \
+    --opponent submissions/web_bot_hard.py --opp-ratio 0.5 \
+    --games 3000 --workers 12 --time 0.1 --max-turns 500 --out data/sp_001.npz
+py -3 research/fit_eval.py --data "data/*.npz" \
+    --agent research/quoridor_agent_v3.py --blend 0.5 --out data/eval.json
+py -3 research/spsa_tune.py --agent research/quoridor_agent_v3.py \
+    --eval data/eval.json --iters 120 --games 160 --workers 12 \
+    --time 0.1 --max-turns 500 --out data/tuned_params.json
 ```
 
----
-
-## 🎓 Hướng dẫn nộp bài Moodle
-Khi nộp bài, chỉ cần nộp **đúng 1 file duy nhất**:
-1. Copy file `submissions/relative_hybrid_zip.py`.
-2. Đổi tên thành mã số sinh viên của bạn: `<MSSV>.py` (Ví dụ: `21120000.py`).
-3. Nộp trực tiếp file `<MSSV>.py` lên cổng nộp bài Moodle.
+Always validate a tuned candidate with `research/pipeline.py`; a better
+validation loss is not a better bot.

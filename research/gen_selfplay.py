@@ -99,12 +99,14 @@ def main():
     ap.add_argument("--time", type=float, default=0.1)
     ap.add_argument("--nodes", type=int, default=0)
     ap.add_argument("--open-plies", type=int, default=4)
+    ap.add_argument("--max-turns", type=int, default=500)
     ap.add_argument("--eps", type=float, default=0.05)
     ap.add_argument("--margin", type=float, default=40.0)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--out", default="data/selfplay.npz")
     a = ap.parse_args()
-    cfg = {"time": a.time, "nodes": a.nodes, "open_plies": a.open_plies, "eps": a.eps, "margin": a.margin}
+    cfg = {"time": a.time, "nodes": a.nodes, "open_plies": a.open_plies,
+           "max_turns": a.max_turns, "eps": a.eps, "margin": a.margin}
     os.makedirs(os.path.dirname(a.out) or ".", exist_ok=True)
 
     X, Y, S, G, P, M = [], [], [], [], [], []

@@ -25,6 +25,7 @@ Thumbs.db
 *.npz
 data/
 run_*/
+runs/
 eval_weights.json
 tuned_params.json
 training/backup_all/
