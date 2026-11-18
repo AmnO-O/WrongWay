@@ -23,14 +23,16 @@ The two blocks between the BEGIN/END markers are rewritten by pack_submission.py
 from time import perf_counter
 
 # <<PARAMS_BEGIN>>
-PARAMS = {"WB": 34.48, "KR": 210.717, "VD": 54.255, "NM": 17.085, "K": 8, "K1": 5, "KD": 4, "TL": 6, "XP": 2, "TS": 3, "TF": 0.591, "XT": 0, "PA": 1, "WL": 1.281, "AW": 0.579, "PW": 0.12, "WT": 0.197}
+PARAMS = {"WB": 40.0, "KR": 200.0, "VD": 60.0, "NM": 50.0,
+          "K": 8, "K1": 5, "KD": 4, "TL": 6, "XP": 2, "TS": 3, "TF": 0.5,
+          "XT": 0, "PA": 1, "WL": 1.3, "AW": 0.5, "PW": 0.1, "WT": 0.0, "WS": 40.0, "KS": 1, "LZ": 4.0, "CD": 1, "CG": 2, "CN": 3}
 # <<PARAMS_END>>
 # <<EVAL_BEGIN>>
 EVAL_W = [-27.528, 94.729, 85.834, 47.713, 280.907, 73.887, -49.586, -6.522, -6.893, 76.755, -11.768, 35.182, -4.986, 4.237, -44.217, 71.311]
 # <<EVAL_END>>
 
 _DEFAULTS = {"WB": 40.0, "KR": 200.0, "VD": 60.0, "NM": 50.0, "K": 8, "K1": 5, "KD": 4, "TL": 6,
-             "XP": 2, "TS": 3, "TF": 0.5, "XT": 0, "PA": 1, "WL": 1.3, "AW": 0.5, "PW": 0.1, "WT": 0.0, "CD": 1, "CG": 2, "CN": 3}     # used for any key missing in PARAMS
+             "XP": 2, "TS": 3, "TF": 0.5, "XT": 0, "PA": 1, "WL": 1.3, "AW": 0.5, "PW": 0.1, "WT": 0.0, "WS": 40.0, "KS": 1, "LZ": 4.0, "CD": 1, "CG": 2, "CN": 3}     # used for any key missing in PARAMS
 
 N_FEATS = 16
 TIME_HARD = 0.75      # seconds from entry of choose_action; the arena limit is 1.0 s
@@ -338,6 +340,7 @@ class Engine:
         self.tt = {}
         self.wcache = {}
         self.xcache = {}
+        self.pcache = {}
         self.killer = [-1] * 64
         self.pos = [0, 0]
         self.barr = [10, 10]
@@ -352,6 +355,7 @@ class Engine:
         self.p = dict(_DEFAULTS, **PARAMS)
 
     def clear(self):
+        self.pcache.clear()
         self.tt.clear()
         self.wcache.clear()
         self.xcache.clear()
@@ -367,6 +371,50 @@ class Engine:
         bD = self.bD
         bR = self.bR
         return (R0_7 & ~bD, R1_8 & ~((bD << 9) & ALL), C0_7 & ~bR, C1_8 & ~((bR << 1) & ALL))
+
+    def potential(self, a):
+        """Tempo-adjusted wall-spam potential of side a against the other side: place up to KS walls in a row
+        (greedy, each maximising the victim's path) while the victim keeps walking: max_k (detour_k - k)."""
+        n = self.barr[a]
+        ks = self.p["KS"]
+        if n > ks:
+            n = ks
+        if n <= 0:
+            return 0
+        v = 1 - a
+        pv = self.pos[v]
+        gv = self.goals[v]
+        ck = (self.W, pv, a, n)
+        r = self.pcache.get(ck)
+        if r is not None:
+            return r
+        d0 = dist(pv, gv, self.masks())
+        best = 0
+        placed = []
+        for k in range(1, n + 1):
+            m = self.masks()
+            bi = -1
+            bd = -1
+            for idx in critical_walls(pv, gv, m, 99):
+                if self.W & CONF[idx]:
+                    continue
+                nm = make_masks(self.bD ^ WALL_D[idx], self.bR ^ WALL_R[idx])
+                d = dist(pv, gv, nm)
+                if d < 999 and d > bd:
+                    bd = d
+                    bi = idx
+            if bi < 0:
+                break
+            self.toggle(bi)
+            placed.append(bi)
+            if bd - d0 - k > best:
+                best = bd - d0 - k
+        for idx in placed:
+            self.toggle(idx)
+        if len(self.pcache) > 200000:
+            self.pcache.clear()
+        self.pcache[ck] = best
+        return best
 
     # --- wall candidates ---------------------------------------------------
     def scored_walls(self, s, m, dS, dO, tl, kmax):
@@ -532,7 +580,14 @@ class Engine:
                     return BOT_WIN - ply
         if depth <= 0:
             if dO > 1 or ply >= self.ext_ply:
-                return evaluate(dS, dO, barr[s], barr[o], me, op)
+                ev = evaluate(dS, dO, barr[s], barr[o], me, op)
+                p = self.p
+                if p["WS"] and (barr[0] or barr[1]):
+                    lm = p["WS"] * p["LZ"]
+                    if lm > 0 and (ev + lm <= alpha or ev - lm >= beta):
+                        return ev                    # lazy: the spam term cannot bring ev into the window
+                    ev += p["WS"] * (self.potential(s) - self.potential(o))
+                return ev
             depth = 1          # opponent is one step from winning: resolve the threat first
         if moves is None:
             moves = pawn_moves(me, op, m)
@@ -632,7 +687,6 @@ class Engine:
                 for idx, nO, nS in ex:
                     if idx in seen:
                         continue
-                    seen.add(idx)
                     self.toggle(idx)
                     barr[s] -= 1
                     v = -self.search(o, nO, nS, depth - 1, -beta, -alpha, ply + 1)
