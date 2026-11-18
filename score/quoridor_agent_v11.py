@@ -23,9 +23,10 @@ The two blocks between the BEGIN/END markers are rewritten by pack_submission.py
 from time import perf_counter
 
 # <<PARAMS_BEGIN>>
-PARAMS = {"WB": 40.0, "KR": 200.0, "VD": 60.0, "NM": 50.0,
-          "K": 8, "K1": 5, "KD": 4, "TL": 6, "XP": 2, "TS": 3, "TF": 0.5,
-          "XT": 0, "PA": 1, "WL": 1.3, "AW": 0.5, "PW": 0.1, "WT": 0.0, "WS": 40.0, "KS": 1, "LZ": 4.0, "CD": 1, "CG": 2, "CN": 3}
+PARAMS = {"WB": 34.48, "KR": 210.717, "VD": 54.255, "NM": 17.085,
+          "K": 8, "K1": 5, "KD": 4, "TL": 6, "XP": 2, "TS": 3, "TF": 0.591,
+          "XT": 0, "PA": 1, "WL": 1.281, "AW": 0.579, "PW": 0.12, "WT": 0.197,
+          "WS": 40.0, "KS": 1, "LZ": 4.0, "CD": 1, "CG": 2, "CN": 3}
 # <<PARAMS_END>>
 # <<EVAL_BEGIN>>
 EVAL_W = [-27.528, 94.729, 85.834, 47.713, 280.907, 73.887, -49.586, -6.522, -6.893, 76.755, -11.768, 35.182, -4.986, 4.237, -44.217, 71.311]

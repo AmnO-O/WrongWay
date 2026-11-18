@@ -34,6 +34,16 @@ SPACE = {
     "XP": (0, 3, True),
     "TS": (2, 4, True),
     "TF": (0.2, 3.0, False),
+    "WL": (0.3, 3.0, False),
+    "AW": (0.0, 2.0, False),
+    "PW": (0.0, 0.5, False),
+    "WT": (0.0, 1.0, False),
+    "WS": (10.0, 80.0, False),
+    "KS": (1, 2, True),
+    "LZ": (1.0, 8.0, False),
+    "CD": (0, 1, True),
+    "CG": (1, 4, True),
+    "CN": (1, 6, True),
 }
 
 
