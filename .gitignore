@@ -14,6 +14,7 @@ logs/*.tmp
 logs/*.json
 logs/failures/
 logs/board_value_eval/
+logs/wall_policy_*/
 
 # OS / IDE
 .DS_Store

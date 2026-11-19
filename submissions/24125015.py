@@ -21,19 +21,23 @@ The two blocks between the BEGIN/END markers are rewritten by pack_submission.py
 """
 
 from time import perf_counter
+import gc
+gc.disable()
 
 # <<PARAMS_BEGIN>>
 PARAMS = {"WB": 34.48, "KR": 210.717, "VD": 54.255, "NM": 17.085,
           "K": 8, "K1": 5, "KD": 4, "TL": 6, "XP": 2, "TS": 3, "TF": 0.591,
           "XT": 0, "PA": 1, "WL": 1.281, "AW": 0.579, "PW": 0.12, "WT": 0.197,
-          "WS": 40.0, "KS": 1, "LZ": 4.0, "CD": 1, "CG": 2, "CN": 3}
+          "WS": 40.0, "KS": 1, "LZ": 4.0, "CD": 1, "CG": 2, "CN": 3,
+          "OT": 1, "ON": 4, "OD": 3, "DK": 4, "DT": 6}
 # <<PARAMS_END>>
 # <<EVAL_BEGIN>>
 EVAL_W = [-27.528, 94.729, 85.834, 47.713, 280.907, 73.887, -49.586, -6.522, -6.893, 76.755, -11.768, 35.182, -4.986, 4.237, -44.217, 71.311]
 # <<EVAL_END>>
 
 _DEFAULTS = {"WB": 40.0, "KR": 200.0, "VD": 60.0, "NM": 50.0, "K": 8, "K1": 5, "KD": 4, "TL": 6,
-             "XP": 2, "TS": 3, "TF": 0.5, "XT": 0, "PA": 1, "WL": 1.3, "AW": 0.5, "PW": 0.1, "WT": 0.0, "WS": 40.0, "KS": 1, "LZ": 4.0, "CD": 1, "CG": 2, "CN": 3}     # used for any key missing in PARAMS
+             "XP": 2, "TS": 3, "TF": 0.5, "XT": 0, "PA": 1, "WL": 1.3, "AW": 0.5, "PW": 0.1, "WT": 0.0, "WS": 40.0, "KS": 1, "LZ": 4.0, "CD": 1, "CG": 2, "CN": 3,
+             "OT": 1, "ON": 4, "OD": 3, "DK": 4, "DT": 6}     # used for any key missing in PARAMS
 
 N_FEATS = 16
 TIME_HARD = 0.75      # seconds from entry of choose_action; the arena limit is 1.0 s
@@ -558,6 +562,25 @@ class Engine:
             out.append((slot, nO, nS))
         return out
 
+    def offense_walls(self, s, dS):
+        o = 1 - s
+        me, op = self.pos[s], self.pos[o]
+        gS, gO = self.goals[s], self.goals[o]
+        out, seen = [], set()
+        for g, g1, x, y in self.find_trap_pairs(s, self.p["TS"], self.p["ON"]):
+            if x in seen or self.W & CONF[x]:
+                continue
+            seen.add(x)
+            self.toggle(x)
+            m = self.masks()
+            nO = dist(op, gO, m)
+            nS = dist(me, gS, m)
+            self.toggle(x)
+            if nO >= 999 or nS >= 999 or nS > dS:
+                continue
+            out.append((x, nO, nS))
+        return out
+
     # --- negamax ----------------------------------------------------------
     def search(self, s, dS, dO, depth, alpha, beta, ply):
         self.nodes += 1
@@ -643,9 +666,11 @@ class Engine:
         if barr[s] > 0 and alpha < beta:
             p = self.p
             kmax = p["KD"] if depth >= 4 else (p["K"] if depth >= 2 else p["K1"])
+            if p["DK"] and barr[0] + barr[1] <= p["DT"]:
+                kmax += p["DK"]
             lst = self.wcache.get(key)
             if lst is None:
-                lst = self.scored_walls(s, m, dS, dO, p["TL"], max(p["K"], p["K1"], p["KD"]))
+                lst = self.scored_walls(s, m, dS, dO, p["TL"], max(p["K"], p["K1"], p["KD"]) + p["DK"])
                 self.wcache[key] = lst
             lst = lst[:kmax]
             front = ttmove - 100 if (ttmove is not None and ttmove >= 100) else self.killer[ply]
@@ -685,6 +710,13 @@ class Engine:
                         cd = self.chain_defense(s, dS)
                         self.xcache[ck] = cd
                     ex = ex + cd
+                if p["OT"] and depth >= p["OD"] and barr[s] >= 2:
+                    ck = (key, 3)
+                    of = self.xcache.get(ck)
+                    if of is None:
+                        of = self.offense_walls(s, dS)
+                        self.xcache[ck] = of
+                    ex = ex + of
                 for idx, nO, nS in ex:
                     if idx in seen:
                         continue
@@ -793,6 +825,8 @@ class Engine:
             rx = self.extra_walls(0, dMe)
             if p["CD"]:
                 rx = rx + self.chain_defense(0, dMe)
+            if p["OT"] and self.barr[0] >= 2:
+                rx = rx + self.offense_walls(0, dMe)
             for idx, nO, nS in rx:
                 if idx in seen or (allowed is not None and idx not in allowed):
                     continue

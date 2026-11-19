@@ -45,6 +45,11 @@ SPACE = {
     "CD": (0, 1, True),
     "CG": (1, 4, True),
     "CN": (1, 6, True),
+    "OT": (0, 1, True),
+    "ON": (1, 6, True),
+    "OD": (2, 5, True),
+    "DK": (0, 8, True),
+    "DT": (2, 10, True),
 }
 
 

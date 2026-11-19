@@ -21,6 +21,8 @@ The two blocks between the BEGIN/END markers are rewritten by pack_submission.py
 """
 
 from time import perf_counter
+import gc
+gc.disable()
 
 # <<PARAMS_BEGIN>>
 PARAMS = {"WB": 34.48, "KR": 210.717, "VD": 54.255, "NM": 17.085,
