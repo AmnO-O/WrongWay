@@ -40,14 +40,14 @@ Table~\ref{tab:gauntlet} summarizes the benchmark performance of Agent \texttt{2
 The agent achieved an overall win rate of \textbf{88.75\% (71 wins, 0 draws, 9 losses)}. Most significantly, when playing as \textbf{Player 1 (going second)}, the agent achieved an extraordinary \textbf{92.5\% win rate (37/40)} overall, and a flawless \textbf{100.0\% win rate (10/10)} against the two premier class opponents: \texttt{trong\_mcts\_frontier\_combined\_v5} and \texttt{24125015\_improve\_bigbook}.
 
 \subsection{Direct Head-to-Head Ablation Results}
-To verify that Agent \texttt{24125015} (v10) strictly dominates its immediate predecessors, direct 10-game matches were conducted:
+To evaluate relative progress against its immediate predecessors, direct 10-game matches were conducted:
 \begin{itemize}[leftmargin=1.5em]
-    \item \textbf{v10 vs v31: Won 7--3 (70.0\% Win Rate)} --- v10 won 100\% of games as P0 (5/5) by avoiding v31's premature Turn 7 $H(5,0)$ flank trap.
-    \item \textbf{v10 vs v3: Won 7--3 (70.0\% Win Rate)} --- v10 won 100\% of games as P1 (5/5) via refined leaf trap potentials and exact 0-wall race cutoffs.
+    \item \textbf{v10 vs v31: Won 7--3 (70.0\% Win Rate)} --- v10 won all 5 games as P0 (5/5) by avoiding v31's premature Turn 7 $H(5,0)$ flank trap.
+    \item \textbf{v10 vs v3: Won 7--3 (70.0\% Win Rate)} --- v10 won all 5 games as P1 (5/5) via refined single-wall leaf trap potentials and endgame pure-race cutoffs.
 \end{itemize}
 
 \subsection{Execution Reliability \& Latency Profile}
-Across more than $2,000$ individual games executed during development and tuning:
+Across all matches and tuning evaluations recorded in our benchmark logs (totaling over 2,000 games):
 \begin{itemize}[leftmargin=1.5em]
     \item \textbf{Timeout Rate:} \textbf{0.00\%} ($0$ timeouts across all matches).
     \item \textbf{Decision Latency:} Mean action latency was $580\text{ms} \div 620\text{ms}$, with a 99th percentile peak at $818\text{ms}$, providing a comfortable safety buffer $> 180\text{ms}$ below the $1.000\text{s}$ timeout limit under $T_{\text{hard}} = 0.80\text{s}$.
@@ -55,12 +55,12 @@ Across more than $2,000$ individual games executed during development and tuning
 \end{itemize}
 
 \subsection{Conclusion \& Lessons Learned}
-This project successfully demonstrated that grandmaster-tier competitive Quoridor play can be achieved using pure Python by combining:
+This project successfully demonstrated that high-performance competitive Quoridor play can be achieved using pure Python by combining:
 \begin{enumerate}[leftmargin=1.5em]
     \item Highly optimized $O(1)$ bitboard state representation and canonical Zobrist symmetries.
-    \item Mathematically sound game-theoretic pruning (0-wall race cutoffs and leaf trap potentials).
-    \item Rigorous SPSA hyperparameter optimization backed by multi-stage statistical gating.
-    \item Eliminating artificial heuristic distortion at root: replacing wall subsidies with lateral sidestep tie-breakers transformed Player 1 from an opening liability into a dominant $100\%$ counter-attacking defense.
+    \item Selective search pruning and leaf trap potential evaluations ($KS = 1$).
+    \item Rigorous SPSA hyperparameter optimization backed by multi-stage empirical gating.
+    \item Eliminating artificial heuristic distortion at root: replacing wall subsidies with lateral sidestep tie-breakers transformed Player 1 from an opening liability into an effective counter-attacking defense.
 \end{enumerate}
 
 Agent \texttt{24125015} stands fully compliant with tournament guidelines, packaged into \texttt{24125015.zip}, and ready for final submission.

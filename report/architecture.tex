@@ -20,48 +20,60 @@ Conventional game engines represent the Quoridor board using Python nested lists
 \subsection{Mirror-Canonical Zobrist Symmetries}
 Quoridor possesses an exact reflective symmetry along the vertical axis (column $c = 4$). For any board state with wall configuration $W$ and pawn positions $p_{\text{me}}, p_{\text{op}}$, reflecting all columns across the center ($c' = 8 - c$) produces an isomorphic game state.
 
-Our engine generates 64-bit random Zobrist keys for all board components: pawn positions $\text{ZP}$, pawn goals $\text{ZPM}$, horizontal/vertical walls $\text{ZW}$, and wall counters $\text{ZB}$. During state evaluation, both the direct hash $K$ and mirrored hash $K_m$ are computed:
+Our engine generates 64-bit random Zobrist keys for all board components: pawn positions $\text{ZP}$, mirrored pawn positions $\text{ZPM}$ ($\text{ZPM}[s][u] = \text{ZP}[s][\text{mir}(u)]$), horizontal/vertical walls $\text{ZW}$, mirrored walls $\text{ZWM}$, barrier counters $\text{ZB}$, and turn key $\text{ZT}$. During state evaluation, both the direct hash $K$ and mirrored hash $K_m$ are maintained incrementally:
 \begin{equation}
     K_{\text{canon}} = \min(K, K_m)
 \end{equation}
-By indexing the Transposition Table ($\text{TT}$), wall evaluation cache ($\text{wcache}$), path cache ($\text{pcache}$), and extra wall cache ($\text{xcache}$) strictly under $K_{\text{canon}}$, storage requirements are reduced by $50\%$ and symmetrical tactical responses are recognized immediately without re-searching.
+By indexing the Transposition Table ($\text{TT}$), wall evaluation cache ($\text{wcache}$), path cache ($\text{pcache}$), and extra wall cache ($\text{xcache}$) strictly under $K_{\text{canon}}$, duplicate state evaluations across symmetrical lines are recognized immediately without re-searching.
 
 \subsection{Iterative Deepening Negamax with PVS and Safe LMR}
-Search is organized as an iterative deepening framework, expanding search horizons ply-by-ply from depth $1$ up to depth $12+$ within the dynamic time budget.
+Search is organized as an iterative deepening framework, expanding search horizons ply-by-ply from depth $1$ upwards within the dynamic time budget.
 \begin{itemize}[leftmargin=1.5em]
     \item \textbf{Principal Variation Search (PVS):} The root move ordering ranks moves based on previous iteration PV scores, history heuristics, and heuristic wall gain metrics. The principal variation candidate is evaluated with a full window $(\alpha, \beta)$. All alternative candidate moves are initially tested with a minimal null-window $(\alpha, \alpha + 1)$. A full re-search is triggered only when a null-window probe fails high ($score > \alpha$).
     \item \textbf{Stockfish-Style Partial Iteration Adoption:} When the hard time limit ($T_{\text{hard}} = 0.80\text{s}$) interrupts search mid-iteration, the engine adopts the partial result if and only if a newly completed candidate move has proven to be strictly superior to Move 0 ($best\_done \neq r_0$). Otherwise, it falls back to the fully verified previous iteration, preventing partial-subset tactical blunders.
-    \item \textbf{Tactical Late Move Reductions (LMR):} Moves ordered beyond index $K_1 = 6$ are reduced by $1 \div 2$ plies. To maintain tactical soundness, reductions are explicitly disabled for:
-    \begin{enumerate}[leftmargin=1.5em]
-        \item Tactical walls increasing opponent distance by $\ge 2$.
-        \item Direct bottleneck blocking walls.
-        \item Root moves and shallow search plies ($\le 1$).
-        \item Endgame positions where the opponent has exhausted all walls ($\text{barr}[\text{op}] == 0$).
-    \end{enumerate}
+    \item \textbf{Tactical Late Move Reductions (LMR):} Wall moves evaluated later in candidate order at non-PV nodes are conditionally reduced to accelerate tree traversal. The exact reduction predicate implemented is:
+    \begin{align}
+        \text{do\_lmr} = (\text{opp\_has\_walls} &\land \neg\text{is\_pv} \land \text{depth} \ge 3 \land \text{wall\_i} \ge 3 \nonumber \\
+        &\land d_{\text{op}} > 2 \land \Delta d_{\text{op}} < 3 \land \text{idx} \notin \{k_1, k_2\})
+    \end{align}
+    When active, the reduction depth is:
+    \begin{equation}
+        \text{red} = \begin{cases}
+            2 & \text{if } \text{depth} \ge 5 \land \text{wall\_i} \ge 6 \\
+            1 & \text{otherwise}
+        \end{cases}
+    \end{equation}
+    Crucially, LMR is bypassed if: (1) the opponent has 0 walls ($\text{opp\_has\_walls} = \text{False}$), preserving exact endgame conversion; (2) the opponent is within 2 steps of their goal ($d_{\text{op}} \le 2$); (3) the wall gains a major distance advantage ($\Delta d_{\text{op}} = n_O - d_O \ge 3$); or (4) the candidate matches killer moves $k_1, k_2$.
 \end{itemize}
 
-\subsection{Mathematical 0-Wall Endgame Race Cutoff Theorem}
-When both players exhaust their wall supply ($\text{barr} = [0, 0]$), the game transitions into an unobstructed pawn race. Conventional engines continue expanding game trees into these branches, wasting computational depth.
+\subsection{Endgame Pure-Race Iterative Cutoff (Depth 18 Horizon)}
+When both players exhaust their wall supply ($\text{barr} = [0, 0]$), no further barriers can be placed on the board. The game topology becomes completely static, transitioning into an unblocked or corridor-constrained pure pawn race.
 
-\noindent\textbf{Theorem 1 (0-Wall Endgame Determinism):} \textit{Let $d\_S$ and $d\_O$ be the shortest path distances to the respective goal baselines on a board with $0$ remaining walls. If $|d\_S - d\_O| \ge 3$, the game outcome is strictly deterministic regardless of pawn jumping interactions.}
+Because wall placements are no longer possible, the branching factor collapses from $\sim 30+$ candidate moves to at most $4$ legal pawn steps per turn (orthogonal steps and potential jump maneuvers). In iterative deepening, once an iteration completes depth $18$ ($\text{completed} \ge 18$), the game tree has looked ahead $18$ half-moves ($9$ full rounds of turns). On a $9 \times 9$ grid where any remaining distance is at most $16$ steps, an 18-ply search completely resolves the deterministic outcome of the race to the respective baselines. 
 
-\noindent\textit{Proof Sketch:} In the worst-case configuration where pawns meet head-on along the same column, jumping over the opponent yields a net advantage of exactly $+1$ step compared to unobstructed orthogonal stepping. Because players alternate turns strictly, a distance advantage of $\ge 3$ steps cannot be overturned before the leading player traverses the goal baseline. Therefore, the search tree collapses this branch in $O(1)$ and returns absolute terminal utility:
+The engine therefore enforces an early termination condition:
 \begin{equation}
-    U(S) = \begin{cases}
-        +\text{BOT\_WIN} - depth & \text{if } d_S < d_O \\
-        -\text{BOT\_WIN} + depth & \text{if } d_S > d_O
-    \end{cases}
+    \textbf{if } \text{zero\_walls} \land \text{completed} \ge 18: \textbf{break}
 \end{equation}
-This $O(1)$ mathematical cutoff frees computational budget, unlocking $2 \div 3$ additional plies of search in preceding 1--3 wall endgames.
+This cutoff terminates iterative deepening immediately in solved pure races, avoiding redundant computation and returning the optimal path without risking timeouts.
 
 \subsection{Heuristic Evaluation Function \& Leaf Trap Potential}
 Position scoring at non-terminal leaf nodes synthesizes 16 linear features tuned via SPSA with dynamic leaf trap potentials:
 \begin{equation}
-    \text{Score}(S) = \sum_{i=1}^{16} w_i f_i(S) - \text{WS} \cdot \max_{k \le 2}(\Delta d_{\text{trap}} - k)
+    \text{Score}(S) = \sum_{i=1}^{16} w_i f_i(S) + \Delta \text{Trap}(S)
 \end{equation}
-Features $f_i(S)$ incorporate shortest-path differential $(d_{\text{me}} - d_{\text{op}})$, goal progression, remaining wall differentials, central column proximity, and defensive path flexibility.
+where features $f_i(S)$ incorporate shortest-path differential $(d_{\text{me}} - d_{\text{op}})$, goal progression, remaining wall differentials, central column proximity, and defensive path flexibility.
 
-\paragraph{Leaf Trap Potential ($\text{potential}()$):} Minimax search is prone to horizon blindness against corridor traps. The function $\text{potential}(a)$ simulates 1-wall and 2-wall virtual placements against the opponent. If a 1-wall placement increases opponent distance by $\ge 4$ steps, or a 2-wall combination creates an unescapable cage, a severe penalty ($\text{WS} \times \Delta d$) is assessed directly at the leaf, steering the agent away from trapping corridors.
+\paragraph{Leaf Trap Potential ($\text{potential}()$):} Minimax search can suffer from horizon blindness against corridor traps. The function $\text{potential}(a)$ evaluates the maximum virtual detour that player $a$ can impose on opponent $v = 1 - a$ with a single wall placement. 
+
+At leaf evaluation, the differential trap term is calculated as:
+\begin{equation}
+    \Delta \text{Trap}(S) = \begin{cases}
+        \text{WS} \cdot (\text{pot}(\text{me}) - \text{pot}(\text{op})) & \text{if } \text{WS} > 0 \land (\text{barr}[0] > 0 \lor \text{barr}[1] > 0) \\
+        0 & \text{otherwise}
+    \end{cases}
+\end{equation}
+In the active submitted configuration, $\text{KS} = 1$, evaluating the single most disruptive virtual wall ($\max(0, d_{\text{after}} - d_0 - 1)$) at leaf nodes. While multi-wall traps ($\text{KS} = 2$) were investigated in earlier development versions, the single-wall formulation ($\text{KS} = 1, \text{WS} = 40.0$) delivered optimal tactical deterrence with minimal computational overhead. Furthermore, lazy evaluation skips trap calculation when the linear score already falls outside the $[\alpha, \beta]$ window by a margin derived from $\text{LZ} = 9.0$, preserving search speed.
 
 \subsection{Root Bias Calibration \& Lateral Sidestep Bonus}
 A breakthrough in solving the Player 1 disadvantage was the elimination of artificial root subsidies. In earlier versions, placing a wall received an artificial bonus of $WB = +34.48$, while forward moves received $VD = +54.25$. When Player 0 placed an opening flank wall $H(5,0)$, P1 was lured into burning walls defensively ($H(2,3)$ and $V(5,2)$) or stepping forward into dead-end cages.
@@ -91,8 +103,8 @@ When eval scores are tied, P1 naturally steps laterally to $(3,3)$ or $(3,5)$, d
 \node[highlight, above=of book] (bookmove) {Instant Center Move\\$(0.000\text{s})$};
 \node[box, right=of book] (bitboard) {Bitboard $O(1)$ 2-XOR\\Edge Masks \& Zobrist};
 \node[box, right=of bitboard] (pvs) {Iterative Deepening\\PVS + Safe LMR};
-\node[decision, below=of bitboard] (endgame) {Walls $== [0,0]$\\$|d_S - d_O| \ge 3$?};
-\node[highlight, left=of endgame] (cutoff) {0-Wall Exact Cutoff\\$O(1)$ Math Solution};
+\node[decision, below=of bitboard] (endgame) {Walls $== [0,0]$\\Depth $\ge 18$?};
+\node[highlight, left=of endgame] (cutoff) {0-Wall Pure Race\\Horizon Cutoff};
 \node[box, below=of pvs] (eval) {16-Feature Eval \&\\Leaf Trap Potential};
 \node[highlight, below=of eval] (rootbias) {Root Bias \& Sidestep\\Tie-Breaker ($\text{side\_i}$)};
 

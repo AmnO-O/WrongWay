@@ -46,8 +46,8 @@ While our agent performed strongly as Player 0 (going first), a rigorous audit o
 \textbf{v4--v6} & Interior PVS, aggressive LMR. & Regressed (-63 Elo); pruned critical defensive walls. & Parked \\
 \textbf{v7--v8} & Bitboard engine, SPSA tuning. & 80\% vs web bots, but 0\% as P1 vs BigBook. & Active \\
 \textbf{v9} & Loss audit: root alignment, 0-wall cutoffs. & Solved P1 vulnerability (100\% P1 vs BigBook, +190 Elo). & Elite \\
-\textbf{v9.1} & 2-wall trap potential, rigid Turn 7. & Rigid $H(5,0)$ book caused P0 losses vs BigBook. & Tied \\
-\textbf{v10} & \textbf{Ultimate Hybrid Engine (\texttt{v4}).} & \textbf{Beat v31 (7--3) and v3 (7--3) head-to-head.} & \textbf{Official} \\
+\textbf{v9.1} & Tested 2-wall trap ($KS=2$), rigid Turn 7. & Rigid $H(5,0)$ book caused P0 losses vs BigBook. & Experimental \\
+\textbf{v10} & \textbf{Fast single-wall trap ($KS=1$), root tune.} & \textbf{Beat v31 (7--3) and v3 (7--3) head-to-head.} & \textbf{Official} \\
 \bottomrule
 \end{tabularx}
 \caption{Evolutionary generations of Agent 24125015}
@@ -57,8 +57,8 @@ While our agent performed strongly as Player 0 (going first), a rigorous audit o
 \subsection{Synthesizing the Final v10 Champion}
 Prior to final submission, two candidate engines competed for promotion:
 \begin{itemize}[leftmargin=1.5em]
-    \item \textbf{v9 Engine (v3):} Unlocked 100\% P1 defense via root bonus alignment, but lacked multi-wall trap awareness.
-    \item \textbf{v9.1 Engine (v31):} Added 2-wall leaf trap potential ($KS = 2$), but hardcoded an opening wall $H(5,0)$ on Turn 7 that lost 4 of 5 games as P0 against BigBook.
+    \item \textbf{v9 Engine (v3):} Unlocked 100\% P1 defense via root bonus alignment, but lacked explicit leaf trap potential.
+    \item \textbf{v9.1 Engine (v31):} Explored 2-wall leaf trap potential ($KS = 2$), but hardcoded an opening wall $H(5,0)$ on Turn 7 that lost 4 of 5 games as P0 against BigBook.
 \end{itemize}
 
-In Agent \textbf{v10} (\texttt{24125015\_improve\_v4.py}), we synthesized the ultimate hybrid: retaining the 2-wall leaf trap potential, removing the rigid Turn 7 hardcoding, and calibrating root parameters with the lateral sidestep bonus ($\text{side\_i} = 4000$). Direct head-to-head benchmarking proved decisive: v10 defeated v31 $7\text{--}3$ ($100\%$ P0 win rate) and defeated v3 $7\text{--}3$ ($100\%$ P1 win rate).
+In Agent \textbf{v10} (\texttt{24125015.py}), we synthesized the final architecture: focusing leaf trap evaluation on the efficient single-wall detector ($KS = 1, WS = 40.0$) to strictly respect search time budgets, removing the rigid Turn 7 hardcoding, and retaining root calibration with the lateral sidestep bonus ($\text{side\_i} = 4000$). Direct head-to-head benchmarking confirmed this configuration: v10 defeated v31 $7\text{--}3$ ($100\%$ P0 win rate) and defeated v3 $7\text{--}3$ ($100\%$ P1 win rate).
