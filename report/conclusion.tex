@@ -4,7 +4,7 @@
 To guarantee unbiased, statistically robust performance metrics, all benchmarking adhered to three experimental controls:
 \begin{itemize}[leftmargin=1.5em]
     \item \textbf{Paired Color-Swapped Matches:} Every test seed was played twice: once with the agent starting as Player 0 (going first) and once starting as Player 1 (going second).
-    \item \textbf{Multiprocessing Hygiene (4 Workers):} Earlier tests with 10 workers on a 16-core machine spawned 20 CPU-intensive subprocesses, inducing thread starvation and degrading search depths from 8--9 down to 4--5. Testing verified that restricting concurrency to 4 workers (8 subprocesses on 16 cores) guarantees zero CPU contention and deterministic move latencies.
+    \item \textbf{Multiprocessing Hygiene (4 Workers):} Earlier tests with 10 workers on a 16-core machine spawned 20 CPU-intensive subprocesses, inducing thread starvation and degrading search depths from 8--9 down to 4--5. Restricting test concurrency to 4 workers (8 subprocesses on 16 cores) significantly mitigated thread contention and stabilized move latencies compared to oversubscribed configurations.
     \item \textbf{Official Arena Parameters:} Standard 1.000s execution deadline, standard-library Python 3.9+, and 500-turn limit.
 \end{itemize}
 
