@@ -5,7 +5,7 @@
 
 * Every opening is played twice with colours swapped (paired games).
 * The first --open-plies plies are random (pawn moves, sometimes a wall) for diversity.
-* --time / --nodes set TIME_HARD / NODE_LIMIT on agents that expose them (quoridor_agent.py).
+* --time / --nodes set TIME_HARD or TIME_BUDGET / NODE_LIMIT on agents that expose them.
   Agents without them (old bots) just use their own internal clock.
 * Reports W/D/L, score, Elo +- 95% CI, SPRT log-likelihood ratio, move-time stats and
   illegal-move / engine-error counts (these must be zero).
@@ -56,6 +56,8 @@ def load_agent(spec, cfg):
             mod.set_eval(spec["eval"])
         if cfg.get("time") and hasattr(mod, "TIME_HARD"):
             mod.TIME_HARD = float(cfg["time"])
+        if cfg.get("time") and hasattr(mod, "TIME_BUDGET"):
+            mod.TIME_BUDGET = float(cfg["time"])
         if hasattr(mod, "NODE_LIMIT"):
             mod.NODE_LIMIT = int(cfg.get("nodes") or 0)
         _MODCACHE[key] = mod
@@ -83,6 +85,7 @@ def play_game(specA, specB, a_is_p0, seed, cfg):
     st = {"A": [0.0, 0, 0.0], "B": [0.0, 0, 0.0]}   # sum, n, max
     illegal = {"A": 0, "B": 0}
     errors = {"A": 0, "B": 0}
+    book_hits = {"A": 0, "B": 0}
     forfeit = None
     ply = 0
     while not env.done:
@@ -102,6 +105,8 @@ def play_game(specA, specB, a_is_p0, seed, cfg):
             s[2] = max(s[2], dt)
             if getattr(mod, "LAST_INFO", {}).get("error"):
                 errors[who] += 1
+            if getattr(mod, "LAST_INFO", {}).get("mode") == "frontier_book":
+                book_hits[who] += 1
         try:
             env.step(act)
         except Exception:
@@ -115,7 +120,9 @@ def play_game(specA, specB, a_is_p0, seed, cfg):
         score = 0.5
     else:
         score = 1.0 if (env.winner == 0) == a_is_p0 else 0.0
-    return {"score": score, "plies": ply, "st": st, "illegal": illegal, "errors": errors}
+    return {"score": score, "plies": ply, "st": st, "illegal": illegal, "errors": errors,
+            "book_hits": book_hits,
+            "a_is_p0": a_is_p0}
 
 
 # ------------------------------------------------------------------ statistics
@@ -178,12 +185,19 @@ def run_match(specA, specB, games, workers, cfg, seed=0, sprt=None, verbose=Fals
                 print("  [%4d/%d] W%d D%d L%d  score %.3f  Elo %+.0f  (%.0fs)" %
                       (done, games, s["w"], s["d"], s["l"], s["score"], s["elo"], time.time() - t0), flush=True)
     s = summarize(scores)
+    # Aggregate colour score can hide exactly the first/second-player failure
+    # mode this harness is used to diagnose.
+    s["by_color"] = {
+        "A_P0": summarize([r["score"] for r in results if r["a_is_p0"]]),
+        "A_P1": summarize([r["score"] for r in results if not r["a_is_p0"]]),
+    }
     s["sprt"] = stop
     if sprt:
         s["llr"] = sprt_llr(s["w"], s["d"], s["l"], sprt[0], sprt[1])
     agg = {"A": [0.0, 0, 0.0], "B": [0.0, 0, 0.0]}
     ill = {"A": 0, "B": 0}
     err = {"A": 0, "B": 0}
+    hits = {"A": 0, "B": 0}
     for r in results:
         for k in "AB":
             agg[k][0] += r["st"][k][0]
@@ -191,10 +205,12 @@ def run_match(specA, specB, games, workers, cfg, seed=0, sprt=None, verbose=Fals
             agg[k][2] = max(agg[k][2], r["st"][k][2])
             ill[k] += r["illegal"][k]
             err[k] += r["errors"][k]
+            hits[k] += r.get("book_hits", {}).get(k, 0)
     s["time_mean_ms"] = {k: 1000 * agg[k][0] / max(1, agg[k][1]) for k in "AB"}
     s["time_max_ms"] = {k: 1000 * agg[k][2] for k in "AB"}
     s["illegal"] = ill
     s["errors"] = err
+    s["book_hits"] = hits
     s["avg_plies"] = sum(r["plies"] for r in results) / max(1, len(results))
     return s
 
@@ -248,6 +264,10 @@ def main():
           (s["avg_plies"], {k: round(v) for k, v in s["time_mean_ms"].items()},
            {k: round(v) for k, v in s["time_max_ms"].items()}))
     print("illegal moves %s | engine errors %s   (both must be 0)" % (s["illegal"], s["errors"]))
+    print("frontier book hits %s" % s["book_hits"])
+    print("A by colour: P0 W%d D%d L%d | P1 W%d D%d L%d" %
+          (s["by_color"]["A_P0"]["w"], s["by_color"]["A_P0"]["d"], s["by_color"]["A_P0"]["l"],
+           s["by_color"]["A_P1"]["w"], s["by_color"]["A_P1"]["d"], s["by_color"]["A_P1"]["l"]))
     if a.json:
         a.json = Path(a.json)
         a.json.parent.mkdir(parents=True, exist_ok=True)
