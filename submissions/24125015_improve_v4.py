@@ -42,7 +42,7 @@ _DEFAULTS = {"WB": 0.0, "KR": 140.0, "VD": 12.0, "NM": 0.0, "K": 10, "K1": 6, "K
 
 N_FEATS = 16
 SCALE = 1000
-TIME_HARD = 0.75      # ~0.77s wall time: safe under 0.8s test & 1.0s official arena
+TIME_HARD = 0.80      # ~0.82s wall time: safe under 1.0s official arena
 NODE_LIMIT = 0        # >0: deterministic node budget (tuning only)
 BOT_WIN = 100_000_000
 MATE_T = BOT_WIN - 1_000_000

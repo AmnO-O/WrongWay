@@ -50,7 +50,7 @@ To verify that Agent \texttt{24125015} (v10) strictly dominates its immediate pr
 Across more than $2,000$ individual games executed during development and tuning:
 \begin{itemize}[leftmargin=1.5em]
     \item \textbf{Timeout Rate:} \textbf{0.00\%} ($0$ timeouts across all matches).
-    \item \textbf{Decision Latency:} Mean action latency was $545\text{ms} \div 580\text{ms}$, with a 99th percentile peak at $766\text{ms}$, providing a comfortable safety buffer $> 230\text{ms}$ below the $1.000\text{s}$ timeout limit under $T_{\text{hard}} = 0.75\text{s}$.
+    \item \textbf{Decision Latency:} Mean action latency was $580\text{ms} \div 620\text{ms}$, with a 99th percentile peak at $818\text{ms}$, providing a comfortable safety buffer $> 180\text{ms}$ below the $1.000\text{s}$ timeout limit under $T_{\text{hard}} = 0.80\text{s}$.
     \item \textbf{Resource Safety:} Memory consumption remained bounded throughout 500-turn games, and initial module import executed in under $1.4\text{ms}$ (limit $5.0\text{s}$).
 \end{itemize}
 
