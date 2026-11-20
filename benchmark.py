@@ -14,6 +14,7 @@ import json
 import math
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Dict, List, Any
 
@@ -56,6 +57,10 @@ def parse_args():
         help="Folder to save JSON logs of lost/drawn games for viewer.html (default: logs/failures/)"
     )
     parser.add_argument(
+        "--workers", "-w", type=int, default=1,
+        help="Number of concurrent worker threads (default: 1)"
+    )
+    parser.add_argument(
         "--quiet", "-q", action="store_true",
         help="Only display the final summary table"
     )
@@ -89,6 +94,7 @@ def main():
     print(f"  Games/Opponent:   {games_per_opp} ({games_per_opp // 2} as P0, {games_per_opp // 2} as P1)")
     print(f"  Seeds range:      {args.seed_start} .. {args.seed_start + games_per_opp - 1}")
     print(f"  Timeout/action:   {args.timeout}s")
+    print(f"  Workers:          {args.workers}")
     if args.save_losses:
         print(f"  Loss log dir:     {args.save_losses}")
     print("=" * 72)
@@ -116,7 +122,7 @@ def main():
             "losses_info": [],
         }
 
-        for i in range(games_per_opp):
+        def run_one_game(i):
             seed = args.seed_start + i
             as_p0 = (i % 2 == 0)
 
@@ -124,14 +130,10 @@ def main():
                 p1_file, p2_file = agent_path, opp_path
                 my_slot = 0
                 opp_slot = 1
-                opp_stats["games_p0"] += 1
-                grand_stats["games_p0"] += 1
             else:
                 p1_file, p2_file = opp_path, agent_path
                 my_slot = 1
                 opp_slot = 0
-                opp_stats["games_p1"] += 1
-                grand_stats["games_p1"] += 1
 
             # Run single match
             t_match_start = time.time()
@@ -143,6 +145,20 @@ def main():
                 starting_player=0
             )
             elapsed = time.time() - t_match_start
+            return i, seed, as_p0, p1_file, p2_file, my_slot, opp_slot, elapsed, result
+
+        completed_count = 0
+        def handle_result(item):
+            nonlocal completed_count
+            completed_count += 1
+            i, seed, as_p0, p1_file, p2_file, my_slot, opp_slot, elapsed, result = item
+
+            if as_p0:
+                opp_stats["games_p0"] += 1
+                grand_stats["games_p0"] += 1
+            else:
+                opp_stats["games_p1"] += 1
+                grand_stats["games_p1"] += 1
 
             winner = result["winner"]
             my_stats = result["stats"][my_slot]
@@ -206,8 +222,17 @@ def main():
 
             if not args.quiet:
                 status_char = "✓" if outcome == "WIN" else ("-" if outcome == "DRAW" else "✗")
-                print(f"  [{i+1:3d}/{games_per_opp}] Seed {seed:4d} | {side_str:10s} | {status_char} {outcome:4s} in {turns:3d} turns ({elapsed:0.2f}s)"
+                print(f"  [{completed_count:3d}/{games_per_opp}] (Game {i+1:3d}) Seed {seed:4d} | {side_str:10s} | {status_char} {outcome:4s} in {turns:3d} turns ({elapsed:0.2f}s)"
                       + (f" [TIMEOUTS: {my_stats['timeout']}]" if my_stats['timeout'] else ""))
+
+        if args.workers > 1:
+            with ThreadPoolExecutor(max_workers=args.workers) as executor:
+                futures = [executor.submit(run_one_game, i) for i in range(games_per_opp)]
+                for future in as_completed(futures):
+                    handle_result(future.result())
+        else:
+            for i in range(games_per_opp):
+                handle_result(run_one_game(i))
 
         grand_stats["total_games"] += games_per_opp
 
