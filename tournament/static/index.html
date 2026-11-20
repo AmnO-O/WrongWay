@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>WrongWay Arena • Đấu Vòng Tròn (Cycle Tournament)</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+
+  <!-- Header -->
+  <header>
+    <div class="brand">
+      <div class="brand-icon">⚔️</div>
+      <div>
+        <h1>WrongWay Cycle Arena</h1>
+      </div>
+      <span>Hệ Thống Đấu Vòng Tròn • Thắng +3 / Hòa +1 / Thua 0</span>
+    </div>
+
+    <div class="header-controls">
+      <div id="status-badge" class="status-badge status-idle">IDLE</div>
+      <button id="btn-start" class="btn btn-primary">▶ Bắt Đầu</button>
+      <button id="btn-pause" class="btn btn-warning" disabled>⏸ Tạm Dừng</button>
+      <button id="btn-stop" class="btn btn-danger" disabled>⏹ Dừng</button>
+      <button id="btn-reset" class="btn btn-secondary">↺ Reset</button>
+      <button id="btn-export" class="btn btn-secondary">💾 Xuất JSON</button>
+    </div>
+  </header>
+
+  <!-- Main Content -->
+  <main>
+    <!-- Overview Metrics Cards -->
+    <div class="metrics-grid">
+      <div class="metric-card">
+        <div class="metric-title">Bot Tham Gia</div>
+        <div class="metric-value" id="metric-bots-count">0</div>
+        <div class="metric-sub">Đã chọn để thi đấu</div>
+      </div>
+
+      <div class="metric-card">
+        <div class="metric-title">Tiến Độ Giải Đấu</div>
+        <div class="metric-value" id="metric-progress">0 / 0</div>
+        <div class="progress-container">
+          <div id="metric-progress-bar" class="progress-bar"></div>
+        </div>
+      </div>
+
+      <div class="metric-card">
+        <div class="metric-title">Dẫn Đầu Hiện Tại</div>
+        <div class="metric-value" id="metric-leader" style="font-size: 1.3rem;">—</div>
+        <div class="metric-sub">Hạng 1 giải đấu</div>
+      </div>
+
+      <div class="metric-card">
+        <div class="metric-title">Trận Đang Diễn Ra</div>
+        <div class="metric-value" id="metric-active-match" style="font-size: 1rem; word-break: break-all;">
+          Chưa có trận đấu
+        </div>
+        <div class="metric-sub">P0 (Cam) vs P1 (Lam)</div>
+      </div>
+    </div>
+
+    <!-- Navigation Tabs -->
+    <div class="tabs-nav">
+      <button class="tab-btn active" data-tab="tab-leaderboard">🏆 Bảng Xếp Hạng</button>
+      <button class="tab-btn" data-tab="tab-crosstable">⚔️ Ma Trận Đối Đầu</button>
+      <button class="tab-btn" data-tab="tab-matches">📜 Lịch Sử Trận Đấu</button>
+      <button class="tab-btn" data-tab="tab-bots">🤖 Nạp & Chọn Bot</button>
+      <button class="tab-btn" data-tab="tab-settings">⚙️ Cấu Hình Giải Đấu</button>
+    </div>
+
+    <!-- Tab 1: Leaderboard -->
+    <div id="tab-leaderboard" class="tab-content active">
+      <div class="panel">
+        <div class="panel-header">
+          <div class="panel-title">
+            <span>🏆</span> Bảng Xếp Hạng Giải Đấu Cycle
+          </div>
+          <span style="font-size: 0.8rem; color: var(--text-muted);">
+            Điểm: Thắng <strong>+3</strong> | Hòa <strong>+1</strong> | Thua <strong>+0</strong>
+          </span>
+        </div>
+        <div class="table-responsive">
+          <table>
+            <thead>
+              <tr>
+                <th style="width: 60px;">Hạng</th>
+                <th>Tên Bot</th>
+                <th>Tổng Điểm</th>
+                <th>Đã Đấu</th>
+                <th>Thắng / Hòa / Thua</th>
+                <th>Tỷ Lệ Thắng</th>
+                <th>Cầm P0 (W/N)</th>
+                <th>Cầm P1 (W/N)</th>
+                <th>Lỗi / Phạm Quy</th>
+                <th>T.gian TB</th>
+              </tr>
+            </thead>
+            <tbody id="leaderboard-body">
+              <tr>
+                <td colspan="10" style="text-align: center; color: var(--text-dim); padding: 24px;">
+                  Chưa có dữ liệu bảng xếp hạng. Hãy chọn bot và bấm "Bắt Đầu".
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- Tab 2: Cross Table -->
+    <div id="tab-crosstable" class="tab-content">
+      <div class="panel">
+        <div class="panel-header">
+          <div class="panel-title">
+            <span>⚔️</span> Ma Trận Đối Đầu Trực Tiếp (Cross-Table)
+          </div>
+          <span style="font-size: 0.8rem; color: var(--text-muted);">
+            Hiển thị điểm số & tỉ số trực tiếp giữa từng cặp bot (Hàng vs Cột)
+          </span>
+        </div>
+        <div class="table-responsive">
+          <table>
+            <thead id="cross-table-head"></thead>
+            <tbody id="cross-table-body">
+              <tr>
+                <td style="text-align: center; color: var(--text-dim); padding: 24px;">
+                  Chưa có dữ liệu ma trận.
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- Tab 3: Matches Log -->
+    <div id="tab-matches" class="tab-content">
+      <div class="panel">
+        <div class="panel-header">
+          <div class="panel-title">
+            <span>📜</span> Lịch Sử Các Trận Đấu Đã Hoàn Thành
+          </div>
+          <span style="font-size: 0.8rem; color: var(--text-muted);">
+            Bấm "Replay" để xem lại diễn biến bàn cờ từng bước
+          </span>
+        </div>
+        <div class="table-responsive">
+          <table>
+            <thead>
+              <tr>
+                <th style="width: 50px;">Trận</th>
+                <th style="width: 70px;">Vòng</th>
+                <th>P0 (Đi trước)</th>
+                <th>P1 (Đi sau)</th>
+                <th>Kết Quả</th>
+                <th>Chi Tiết</th>
+                <th>Số Plies</th>
+                <th style="width: 90px;">Thao Tác</th>
+              </tr>
+            </thead>
+            <tbody id="matches-log-body">
+              <tr>
+                <td colspan="8" style="text-align: center; color: var(--text-dim); padding: 24px;">
+                  Chưa có trận nào hoàn thành.
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- Tab 4: Bot Roster & Upload -->
+    <div id="tab-bots" class="tab-content">
+      <div class="bot-manage-grid">
+        <!-- Upload Card -->
+        <div class="panel">
+          <div class="panel-header">
+            <div class="panel-title">
+              <span>📤</span> Nạp Bot Mới (.py)
+            </div>
+          </div>
+          <div id="dropzone" class="dropzone">
+            <div class="dropzone-icon">📁</div>
+            <div class="dropzone-text">Kéo thả file .py vào đây</div>
+            <div class="dropzone-hint">hoặc bấm vào để chọn file từ máy tính</div>
+            <input type="file" id="file-input" accept=".py" style="display: none;">
+          </div>
+          <div style="margin-top: 14px; font-size: 0.8rem; color: var(--text-muted); line-height: 1.6;">
+            <strong>Yêu cầu bot nạp:</strong>
+            <ul style="padding-left: 18px; margin-top: 4px;">
+              <li>File mã nguồn Python (<code>.py</code>).</li>
+              <li>Có định nghĩa hàm <code>def choose_action(observation):</code></li>
+              <li>File được lưu tự động vào <code>submissions/</code>.</li>
+            </ul>
+          </div>
+        </div>
+
+        <!-- Bot Roster List -->
+        <div class="panel">
+          <div class="panel-header">
+            <div class="panel-title">
+              <span>🤖</span> Danh Sách Bot Hiện Có
+            </div>
+            <div style="display: flex; gap: 8px;">
+              <button id="btn-select-all-bots" class="btn btn-secondary btn-sm">Chọn Tất Cả</button>
+              <button id="btn-deselect-all-bots" class="btn btn-secondary btn-sm">Bỏ Chọn</button>
+            </div>
+          </div>
+
+          <div class="search-bar">
+            <input type="text" id="bot-search-input" class="input-text" placeholder="Tìm kiếm bot theo tên...">
+          </div>
+
+          <div id="bot-items-container" class="bot-items-container">
+            <!-- Dynamic bot items -->
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Tab 5: Settings -->
+    <div id="tab-settings" class="tab-content">
+      <div class="panel" style="max-width: 720px;">
+        <div class="panel-header">
+          <div class="panel-title">
+            <span>⚙️</span> Cấu Hình Chu Trình Đấu (Tournament Config)
+          </div>
+        </div>
+
+        <div class="settings-grid">
+          <div class="form-group">
+            <label for="cfg-cycles">Số Lượt Vòng Tròn (Cycles):</label>
+            <select id="cfg-cycles" class="form-select">
+              <option value="1" selected>1 Cycle (Mỗi cặp đấu 2 ván đổi màu)</option>
+              <option value="2">2 Cycles (Mỗi cặp đấu 4 ván đổi màu)</option>
+              <option value="3">3 Cycles (Mỗi cặp đấu 6 ván)</option>
+              <option value="5">5 Cycles (Mỗi cặp đấu 10 ván)</option>
+              <option value="10">10 Cycles (Mỗi cặp đấu 20 ván)</option>
+            </select>
+            <span style="font-size: 0.75rem; color: var(--text-dim);">
+              Mỗi cycle đảm bảo 2 bot đều được cầm P0 và P1 đối đầu nhau.
+            </span>
+          </div>
+
+          <div class="form-group">
+            <label for="cfg-time">Giới Hạn Thời Gian / Nước (giây):</label>
+            <select id="cfg-time" class="form-select">
+              <option value="0.1">0.10s (Siêu tốc / Blitz)</option>
+              <option value="0.25">0.25s (Nhanh)</option>
+              <option value="0.5" selected>0.50s (Tiêu chuẩn Arena)</option>
+              <option value="0.75">0.75s (Chính thức)</option>
+              <option value="1.0">1.00s (Hard Timeout)</option>
+            </select>
+          </div>
+
+          <div class="form-group">
+            <label for="cfg-workers">Số Luồng Xử Lý (Workers):</label>
+            <select id="cfg-workers" class="form-select">
+              <option value="1">1 Worker (Tuần tự / Dễ theo dõi)</option>
+              <option value="2" selected>2 Workers (Song song mượt)</option>
+              <option value="4">4 Workers (Nhanh trên đa nhân)</option>
+              <option value="8">8 Workers (Tối đa tốc độ)</option>
+            </select>
+          </div>
+
+          <div class="form-group">
+            <label for="cfg-turns">Giới Hạn Nước / Ván (Max Turns):</label>
+            <select id="cfg-turns" class="form-select">
+              <option value="200">200 turns (Chống ván cờ loop)</option>
+              <option value="300" selected>300 turns (Chuẩn)</option>
+              <option value="500">500 turns</option>
+            </select>
+          </div>
+
+          <div class="form-group">
+            <label for="cfg-open">Nước Đi Ngẫu Nhiên Mở Đầu (Open Plies):</label>
+            <select id="cfg-open" class="form-select">
+              <option value="0" selected>0 plies (Thuần khai cuộc bot)</option>
+              <option value="2">2 plies (Tránh lập lại ván cờ)</option>
+              <option value="4">4 plies (Đa dạng hóa thế cờ)</option>
+            </select>
+          </div>
+        </div>
+
+        <div style="background: rgba(255, 255, 255, 0.02); padding: 14px; border-radius: var(--radius-sm); border: 1px solid var(--border-color); font-size: 0.8rem; color: var(--text-muted); line-height: 1.6;">
+          <strong>Quy tắc tính điểm chính thức:</strong>
+          <br>• <strong>Thắng:</strong> +3 điểm
+          <br>• <strong>Hòa:</strong> +1 điểm (hết max-turns hoặc trạng thái cân bằng)
+          <br>• <strong>Thua / Phạm quy / Lỗi exception:</strong> +0 điểm (bị xử thua ngay lập tức, ghi nhận vào cột lỗi)
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <!-- Replay Modal -->
+  <div id="replay-modal" class="modal-overlay">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="replay-title" style="font-size: 1.1rem; font-weight: 700;">Xem Replay Bàn Cờ</h2>
+        <button id="replay-close" class="btn btn-secondary" style="padding: 4px 10px;">✕</button>
+      </div>
+
+      <div class="modal-body">
+        <div class="board-container">
+          <div id="quoridor-board" class="quoridor-board">
+            <!-- Dynamic SVG board injected here -->
+          </div>
+        </div>
+
+        <div class="replay-controls">
+          <div class="replay-info-card">
+            <div id="replay-step-label" style="font-size: 0.85rem; font-weight: 700; color: var(--accent-cyan); margin-bottom: 6px;">
+              Nước đi: 0 / 0
+            </div>
+            <div id="replay-details">
+              <!-- Dynamic step details -->
+            </div>
+          </div>
+
+          <input type="range" id="replay-slider" class="timeline-slider" min="0" max="0" value="0">
+
+          <div class="replay-buttons">
+            <button id="btn-replay-first" class="btn btn-secondary">⏮ Đầu</button>
+            <button id="btn-replay-prev" class="btn btn-secondary">◀ Lùi</button>
+            <button id="btn-replay-play" class="btn btn-primary">▶ Chạy</button>
+            <button id="btn-replay-next" class="btn btn-secondary">Tiến ▶</button>
+            <button id="btn-replay-last" class="btn btn-secondary">Cuối ⏭</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notification Container -->
+  <div id="toast-container" class="toast-container"></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
