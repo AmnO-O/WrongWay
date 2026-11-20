@@ -1,7 +1,7 @@
 \section{AI-Driven Auto-Tuning Pipeline}
 
 \subsection{SPSA Optimization Framework}
-Handcrafting evaluation weights and search pruning thresholds in a game with $130+$ branching factor inevitably leads to suboptimal local equilibria. To systematically explore the parameter space, our team implemented an automated \textbf{Simultaneous Perturbation Stochastic Approximation (SPSA)} framework \cite{spall1998}.
+Handcrafting evaluation weights and search pruning thresholds in a game with $130+$ branching factor inevitably leads to suboptimal local equilibria. To systematically explore the parameter space, our team implemented an automated \textbf{Simultaneous Perturbation Stochastic Approximation (SPSA)} framework (Spall, 1998).
 
 Unlike finite-difference gradient estimation which requires $2p$ evaluations per gradient step (where $p$ is the dimension of the parameter vector), SPSA evaluates only two perturbed points regardless of dimension by applying simultaneous random perturbations:
 \begin{equation}
