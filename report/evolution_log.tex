@@ -32,6 +32,24 @@ While our agent performed strongly as Player 0 (going first), a rigorous audit o
     \item \textbf{Endgame Depth Starvation:} In endgames with 0 walls, the tree squandered search depth on solved races.
 \end{enumerate}
 
+\subsection{AI-Assisted Code Variant Generation \& Selection Pipeline}
+To explore diverse architectural paradigms efficiently within the project timeline, our team leveraged LLM coding assistants (Google Antigravity and Gemini CLI) to generate, optimize, and refactor distinct executable code candidates. 
+
+\paragraph{Scope of AI Generation:} The AI tools were tasked with implementing non-trivial algorithmic modules, including: (1) low-level $O(1)$ 2-XOR bitboard edge mask transformations and bitwise BFS flood-fill routines; (2) candidate search frameworks spanning pure Alpha-Beta, MCTS, and Principal Variation Search (PVS) with Late Move Reductions; (3) mirror-canonical symmetry indexing for Zobrist hashing; (4) automated SPSA tuning scripts and Node.js IPC harnesses for \texttt{wrongway.app}; and (5) leaf corridor trap detectors ($\text{potential}()$).
+
+\paragraph{Variant Scale vs. Parameter Trials:} It is vital to distinguish between architectural code variants and hyperparameter tuning trials:
+\begin{itemize}[leftmargin=1.5em]
+    \item \textbf{Code Architecture Variants:} We generated and evaluated over \textbf{15 distinct standalone Python agent files} (summarized in Table~\ref{tab:versions} and preserved in our project repository), exploring fundamentally distinct search strategies, move ordering heuristics, and trap evaluation depths.
+    \item \textbf{SPSA Parameter Optimization:} Completely separate from code rewrites, our automated SPSA optimizer evaluated \textbf{30 iterations} consisting of $60$ perturbed parameter vectors across $1{,}200$ automated paired-color matches to tune continuous numeric weights within the selected architecture.
+\end{itemize}
+
+\paragraph{Candidate Retention Criteria:} To prevent regressions and style-specific overfitting, code variants were filtered through three mandatory criteria:
+\begin{enumerate}[leftmargin=1.5em]
+    \item \textbf{Strict Runtime Reliability:} Candidate code had to achieve $0$ timeouts under the official $1.0\text{s}$ limit (with 99th percentile decision latency $< 850\text{ms}$), $0$ illegal moves, and bounded memory consumption across full 500-turn matches.
+    \item \textbf{Empirical Match Superiority:} A candidate had to score a positive win rate delta ($> 55\%$, corresponding to estimated $\text{Elo} > +30$) against the incumbent champion in paired-color (color-swapped) evaluation sets.
+    \item \textbf{Cross-Opponent Robustness:} The agent had to maintain balanced, competitive performance across diverse opponent archetypes (speedrun rushers, counter-trappers, and tree-search peer bots). Variants that achieved high scores against one specific bot but collapsed against others (such as v9.1's rigid Turn 7 book failing against BigBook) were systematically disqualified.
+\end{enumerate}
+
 \begin{table}[htbp]
 \centering
 \small
