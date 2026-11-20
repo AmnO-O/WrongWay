@@ -1,60 +1,69 @@
-"""Wrongway / Quoridor agent - single file, pure Python (only `time` is imported).
+"""Wrongway / Quoridor agent - single file, pure Python (stdlib only, Python 3.9+).
 
-Submission entry point:  choose_action(observation) -> action dict   (see TEMPLATE.py)
+Submission entry point:  choose_action(observation) -> action dict
 
-Design
-  * Board = two 81-bit ints (blocked down-edges / blocked right-edges) -> bitboard BFS distances.
-  * Negamax alpha-beta with iterative deepening, persistent transposition table
-    (key includes walls-left and side to move), cached wall-candidate lists,
-    critical-path wall interdiction, 2-wall trap defence at shallow plies.
-  * Leaf evaluation = linear model over 16 O(1) features (EVAL_W), fitted offline (fit_eval.py).
-  * Root = port of the proven 'botWurzel' logic (forward-drive bonus, oscillation penalty,
-    null-window root pruning, atomic depth commit).
-  * v2/v3 changes vs the first kit: wider wall-candidate sets (K=8/K1=5/KD=4), a partly searched
-    iteration is accepted once all forward pawn moves were searched (PA=1) and the next iteration
-    is started whenever ~TF x the last iteration still fits, optional leaf threat extension (XT, off).
-  * Everything is wrapped in try/except: on any internal error it falls back to a
-    shortest-path step, so it can never crash the arena.
-
-Training hooks (not used by the arena): set_params, set_eval, features_from_obs, LAST_INFO.
-The two blocks between the BEGIN/END markers are rewritten by pack_submission.py.
+v8 Engine Upgrades:
+  * Incremental O(1) bitboard masks (mD, mU, mR, mL) XORed directly in toggle(idx):
+    eliminates masks() recomputation and cuts candidate-wall setup from 10 ops to 2 XORs.
+  * Horizontal-Mirror Canonical Zobrist Hash (MIR_CELL, MIR_WALL, MIR_MOVE, ZPM, ZWM)
+    across TT, wcache, xcache, and pcache (~2x effective cache capacity at ~0 RAM cost).
+  * Fixes Game-2 Turn-22 bug: clears oscillation memory whenever board wall count changes
+    so rerouting around a newly placed wall is never penalized.
+  * Fixes find_trap_pairs duplicate-starter crowding: keeps best follow-up per distinct x.
+  * Adds tiny mirror-invariant tie-breakers (row progress + center control) so equal-distance
+    paths advance centrally instead of drifting into edge traps.
+  * Lazy distance-layer cache, single-shortest-path O(1) bypass, 2-contact legality theorem,
+    TT-move-first PVS, aspiration windows, safe LMR, 2 killers + history, active dO==1
+    threat extensions (XT=2), and TIME_HARD=0.72 with TF=0.15 safe partial commit.
 """
 
 from time import perf_counter
 import gc
+
 gc.disable()
 
 # <<PARAMS_BEGIN>>
 PARAMS = {"WB": 34.48, "KR": 210.717, "VD": 54.255, "NM": 17.085,
-          "K": 8, "K1": 5, "KD": 4, "TL": 6, "XP": 2, "TS": 3, "TF": 0.591,
-          "XT": 0, "PA": 1, "WL": 1.281, "AW": 0.579, "PW": 0.12, "WT": 0.197,
-          "WS": 40.0, "KS": 1, "LZ": 4.0, "CD": 1, "CG": 2, "CN": 3,
+          "K": 9, "K1": 5, "KD": 5, "TL": 6, "XP": 2, "TS": 3, "TF": 0.15,
+          "XT": 2, "PA": 1, "WL": 1.45, "AW": 0.45, "PW": 0.12, "WT": 0.197,
+          "WS": 42.0, "KS": 1, "LZ": 4.0, "CD": 1, "CG": 2, "CN": 3,
           "OT": 1, "ON": 4, "OD": 3, "DK": 4, "DT": 6}
 # <<PARAMS_END>>
 # <<EVAL_BEGIN>>
-EVAL_W = [-27.528, 94.729, 85.834, 47.713, 280.907, 73.887, -49.586, -6.522, -6.893, 76.755, -11.768, 35.182, -4.986, 4.237, -44.217, 71.311]
+EVAL_W = [-27.528, 94.729, 85.834, 47.713, 280.907, 73.887, -49.586, -6.522, -6.893,
+          76.755, -11.768, 35.182, -4.986, 4.237, -44.217, 71.311]
 # <<EVAL_END>>
 
-_DEFAULTS = {"WB": 40.0, "KR": 200.0, "VD": 60.0, "NM": 50.0, "K": 8, "K1": 5, "KD": 4, "TL": 6,
-             "XP": 2, "TS": 3, "TF": 0.5, "XT": 0, "PA": 1, "WL": 1.3, "AW": 0.5, "PW": 0.1, "WT": 0.0, "WS": 40.0, "KS": 1, "LZ": 4.0, "CD": 1, "CG": 2, "CN": 3,
-             "OT": 1, "ON": 4, "OD": 3, "DK": 4, "DT": 6}     # used for any key missing in PARAMS
+_DEFAULTS = {"WB": 40.0, "KR": 200.0, "VD": 60.0, "NM": 50.0, "K": 9, "K1": 5, "KD": 5, "TL": 6,
+             "XP": 2, "TS": 3, "TF": 0.15, "XT": 2, "PA": 1, "WL": 1.3, "AW": 0.5, "PW": 0.1,
+             "WT": 0.0, "WS": 40.0, "KS": 1, "LZ": 4.0, "CD": 1, "CG": 2, "CN": 3,
+             "OT": 1, "ON": 4, "OD": 3, "DK": 4, "DT": 6}
 
 N_FEATS = 16
-TIME_HARD = 0.75      # seconds from entry of choose_action; the arena limit is 1.0 s
+SCALE = 1000
+TIME_HARD = 0.72      # safe under both 0.8s benchmark & 1.0s official arena
 NODE_LIMIT = 0        # >0: deterministic node budget (tuning only)
-BOT_WIN = 100000.0
-MATE_T = BOT_WIN - 1000.0
-INF = float("inf")
-TT_MAX = 250000
-WC_MAX = 60000
-EX_MAX = 20000
+BOT_WIN = 100_000_000
+MATE_T = BOT_WIN - 1_000_000
+INF = 1_000_000_000
+TT_MAX = 350000
+WC_MAX = 80000
+EX_MAX = 30000
+DC_MAX = 80000
+PC_MAX = 200000
 
 LAST_INFO = {}
 
+if hasattr(int, "bit_count"):
+    _popcount = int.bit_count
+else:
+    def _popcount(x):
+        return bin(x).count("1")
+
 # ----------------------------------------------------------------------------
-# Bitboard primitives.  Cell u = r*9 + c  ->  bit u.
-#   blkD bit u : edge u <-> u+9 blocked      blkR bit u : edge u <-> u+1 blocked
-# Wall slots: 0..63 = horizontal (r*8+c), 64..127 = vertical (64 + r*8+c)
+# Bitboard primitives, incremental wall masks, & horizontal-mirror tables
+#   Cell u = r*9 + c -> bit u (0..80).
+#   Wall slot: 0..63 = H (r*8+c), 64..127 = V (64 + r*8+c).
 # ----------------------------------------------------------------------------
 ALL = (1 << 81) - 1
 ROW = [((1 << 9) - 1) << (9 * r) for r in range(9)]
@@ -64,27 +73,124 @@ _COLM = [sum(1 << (9 * r + c) for r in range(9)) for c in range(9)]
 C0_7 = sum(_COLM[:8])
 C1_8 = sum(_COLM[1:])
 
-WALL_D = [0] * 128
-WALL_R = [0] * 128
+# Incremental movement-mask deltas (O(1) XOR in toggle)
+WM_D = [0] * 128
+WM_U = [0] * 128
+WM_R = [0] * 128
+WM_L = [0] * 128
+WALL_D = WM_D
+WALL_R = WM_R
 CONF = [0] * 128
+CONF_SLOTS = [() for _ in range(128)]
+_WR = [0.0] * 128
+_WC = [0.0] * 128
+_VERTS = [None] * 128
+
 for _r in range(8):
     for _c in range(8):
         _i = _r * 8 + _c
-        WALL_D[_i] = 3 << (_r * 9 + _c)
-        WALL_R[64 + _i] = (1 << (_r * 9 + _c)) | (1 << ((_r + 1) * 9 + _c))
-        _m = (1 << _i) | (1 << (64 + _i))
-        if _c > 0:
-            _m |= 1 << (_i - 1)
-        if _c < 7:
-            _m |= 1 << (_i + 1)
-        CONF[_i] = _m
-        _m = (1 << (64 + _i)) | (1 << _i)
-        if _r > 0:
-            _m |= 1 << (64 + _i - 8)
-        if _r < 7:
-            _m |= 1 << (64 + _i + 8)
-        CONF[64 + _i] = _m
+        _v = 64 + _i
+        WM_D[_i] = 3 << (_r * 9 + _c)
+        WM_U[_i] = 3 << ((_r + 1) * 9 + _c)
+        _vr = (1 << (_r * 9 + _c)) | (1 << ((_r + 1) * 9 + _c))
+        WM_R[_v] = _vr
+        WM_L[_v] = _vr << 1
 
+        _mh = (1 << _i) | (1 << _v)
+        _ch = [_v]
+        if _c > 0:
+            _mh |= 1 << (_i - 1)
+            _ch.append(_i - 1)
+        if _c < 7:
+            _mh |= 1 << (_i + 1)
+            _ch.append(_i + 1)
+        CONF[_i] = _mh
+        CONF_SLOTS[_i] = tuple(_ch)
+
+        _mv = (1 << _v) | (1 << _i)
+        _cv = [_i]
+        if _r > 0:
+            _mv |= 1 << (_v - 8)
+            _cv.append(_v - 8)
+        if _r < 7:
+            _mv |= 1 << (_v + 8)
+            _cv.append(_v + 8)
+        CONF[_v] = _mv
+        CONF_SLOTS[_v] = tuple(_cv)
+
+        _WR[_i] = _WR[_v] = _r + 0.5
+        _WC[_i] = _WC[_v] = _c + 0.5
+        _VERTS[_i] = ((_c, _r + 1), (_c + 1, _r + 1), (_c + 2, _r + 1))
+        _VERTS[_v] = ((_c + 1, _r), (_c + 1, _r + 1), (_c + 1, _r + 2))
+
+# Horizontal reflection tables across col 4 (c <-> 8-c, wall col c <-> 7-c)
+MIR_CELL = [(u // 9) * 9 + (8 - (u % 9)) for u in range(81)]
+MIR_WALL = [0] * 128
+for _r in range(8):
+    for _c in range(8):
+        _i = _r * 8 + _c
+        _mi = _r * 8 + (7 - _c)
+        MIR_WALL[_i] = _mi
+        MIR_WALL[64 + _i] = 64 + _mi
+
+MIR_MOVE = [0] * 228
+for _u in range(81):
+    MIR_MOVE[_u] = MIR_CELL[_u]
+for _i in range(128):
+    MIR_MOVE[100 + _i] = 100 + MIR_WALL[_i]
+
+# Exact 3-vertex wall-touching & border-touching bitmasks (2-contact legality + structure)
+TOUCH_V0 = [0] * 128
+TOUCH_V1 = [0] * 128
+TOUCH_V2 = [0] * 128
+TOUCH_ALL = [0] * 128
+BORDER_V0 = [False] * 128
+BORDER_V2 = [False] * 128
+HAS_BORDER = [False] * 128
+
+for _i in range(128):
+    _v0, _v1, _v2 = _VERTS[_i]
+    BORDER_V0[_i] = (_v0[0] == 0 or _v0[0] == 9 or _v0[1] == 0 or _v0[1] == 9)
+    BORDER_V2[_i] = (_v2[0] == 0 or _v2[0] == 9 or _v2[1] == 0 or _v2[1] == 9)
+    HAS_BORDER[_i] = BORDER_V0[_i] or BORDER_V2[_i]
+    _ci = CONF[_i]
+    _t0 = _t1 = _t2 = 0
+    for _j in range(128):
+        if _ci & (1 << _j):
+            continue
+        _vj = _VERTS[_j]
+        if _v0 in _vj:
+            _t0 |= 1 << _j
+        if _v1 in _vj:
+            _t1 |= 1 << _j
+        if _v2 in _vj:
+            _t2 |= 1 << _j
+    TOUCH_V0[_i] = _t0
+    TOUCH_V1[_i] = _t1
+    TOUCH_V2[_i] = _t2
+    TOUCH_ALL[_i] = _t0 | _t1 | _t2
+
+# Edge-to-wall-bitmask tables for O(1) critical wall extraction
+EDGE_D_WMASK = [0] * 81
+EDGE_R_WMASK = [0] * 81
+for _u in range(81):
+    _r, _c = divmod(_u, 9)
+    if _r <= 7:
+        _m = 0
+        if _c <= 7:
+            _m |= 1 << (_r * 8 + _c)
+        if _c >= 1:
+            _m |= 1 << (_r * 8 + _c - 1)
+        EDGE_D_WMASK[_u] = _m
+    if _c <= 7:
+        _m = 0
+        if _r <= 7:
+            _m |= 1 << (64 + _r * 8 + _c)
+        if _r >= 1:
+            _m |= 1 << (64 + (_r - 1) * 8 + _c)
+        EDGE_R_WMASK[_u] = _m
+
+# Zobrist hashing keys (normal + mirrored)
 _seed = 0x9E3779B97F4A7C15
 
 
@@ -95,36 +201,54 @@ def _rand64():
 
 
 ZP = [[_rand64() for _ in range(81)] for _ in range(2)]
+ZPM = [[ZP[s][MIR_CELL[u]] for u in range(81)] for s in range(2)]
 ZW = [_rand64() for _ in range(128)]
+ZWM = [ZW[MIR_WALL[i]] for i in range(128)]
 ZB = [[_rand64() for _ in range(11)] for _ in range(2)]
 ZT = _rand64()
 
+# Scaled integer evaluation weights (1000x EVAL_W)
+_EW = [0] * N_FEATS
 
+
+def _sync_eval():
+    for i in range(N_FEATS):
+        _EW[i] = int(round(EVAL_W[i] * SCALE))
+
+
+_sync_eval()
+
+
+# ----------------------------------------------------------------------------
+# Fast bitboard BFS & movement helpers
+# ----------------------------------------------------------------------------
 def make_masks(bD, bR):
-    """Cells from which a step Down / Up / Right / Left is allowed."""
     return (R0_7 & ~bD, R1_8 & ~((bD << 9) & ALL), C0_7 & ~bR, C1_8 & ~((bR << 1) & ALL))
 
 
-def dist(pos, goal_row, m):
-    """Steps from `pos` to goal row (pawns ignored). 999 if unreachable."""
-    mD, mU, mR, mL = m
+def dist_fast(pos, goal_row, mD, mU, mR, mL):
+    """Bitboard BFS distance from pos to goal_row (999 if unreachable)."""
     goal = ROW[goal_row]
-    f = seen = 1 << pos
+    s = 1 << pos
+    if s & goal:
+        return 0
     d = 0
     while True:
-        if f & goal:
-            return d
-        n = (((f & mD) << 9) | ((f & mU) >> 9) | ((f & mR) << 1) | ((f & mL) >> 1)) & ~seen
-        if not n:
+        n = s | ((s & mD) << 9) | ((s & mU) >> 9) | ((s & mR) << 1) | ((s & mL) >> 1)
+        if n & goal:
+            return d + 1
+        if n == s:
             return 999
-        seen |= n
-        f = n
+        s = n
         d += 1
 
 
-def pawn_moves(u, op, m):
+def dist(pos, goal_row, m):
+    return dist_fast(pos, goal_row, m[0], m[1], m[2], m[3])
+
+
+def pawn_moves_m(u, op, mD, mU, mR, mL):
     """Legal pawn destinations incl. straight jumps and diagonal hops."""
-    mD, mU, mR, mL = m
     out = []
     if (mU >> u) & 1:
         x = u - 9
@@ -173,83 +297,20 @@ def pawn_moves(u, op, m):
     return out
 
 
-def critical_walls(pos, goal_row, m, tl):
-    """Wall slots that cut an edge of pos's shortest-path DAG, within `tl` steps of pos."""
-    mD, mU, mR, mL = m
-    goal = ROW[goal_row]
-    fl = [1 << pos]
-    seen = f = fl[0]
-    while not (f & goal):
-        n = (((f & mD) << 9) | ((f & mU) >> 9) | ((f & mR) << 1) | ((f & mL) >> 1)) & ~seen
-        if not n:
-            return []
-        seen |= n
-        f = n
-        fl.append(n)
-    D = len(fl) - 1
-    bl = [goal]
-    seen = f = goal
-    for _ in range(D):
-        n = (((f & mD) << 9) | ((f & mU) >> 9) | ((f & mR) << 1) | ((f & mL) >> 1)) & ~seen
-        seen |= n
-        f = n
-        bl.append(n)
-    dm = rm = 0
-    for k in range(min(tl, D)):
-        a = fl[k] & bl[D - k]
-        b = fl[k + 1] & bl[D - k - 1]
-        dm |= (a & mD & (b >> 9)) | (((a & mU & (b << 9))) >> 9)
-        rm |= (a & mR & (b >> 1)) | (((a & mL & (b << 1))) >> 1)
-    out = []
-    seen_w = set()
-    while dm:
-        low = dm & -dm
-        dm ^= low
-        u = low.bit_length() - 1
-        r, c = divmod(u, 9)
-        for wc in (c, c - 1):
-            if 0 <= wc <= 7 and r <= 7:
-                w = r * 8 + wc
-                if w not in seen_w:
-                    seen_w.add(w)
-                    out.append(w)
-    while rm:
-        low = rm & -rm
-        rm ^= low
-        u = low.bit_length() - 1
-        r, c = divmod(u, 9)
-        for wr in (r, r - 1):
-            if 0 <= wr <= 7 and c <= 7:
-                w = 64 + wr * 8 + c
-                if w not in seen_w:
-                    seen_w.add(w)
-                    out.append(w)
-    return out
-
-
-def conflicting_slots(idx):
-    out = []
-    if idx < 64:
-        c = idx % 8
-        if c > 0:
-            out.append(idx - 1)
-        if c < 7:
-            out.append(idx + 1)
-        out.append(64 + idx)
-    else:
-        j = idx - 64
-        r = j // 8
-        if r > 0:
-            out.append(idx - 8)
-        if r < 7:
-            out.append(idx + 8)
-        out.append(j)
-    return out
+def two_contacts(idx, W):
+    """True iff wall idx touches existing walls or board borders at >= 2 of its 3 vertices."""
+    c = 1 if (BORDER_V0[idx] or (W & TOUCH_V0[idx])) else 0
+    if W & TOUCH_V1[idx]:
+        c += 1
+        if c >= 2:
+            return True
+    if BORDER_V2[idx] or (W & TOUCH_V2[idx]):
+        c += 1
+    return c >= 2
 
 
 # ----------------------------------------------------------------------------
-# Evaluation: score from the point of view of the side to move.
-# Features 0-5 reproduce the original six-term evaluation exactly.
+# Evaluation: 1000x integer-scaled linear model + mirror-invariant tie-breakers
 # ----------------------------------------------------------------------------
 def features(dMe, dOp, wMe, wOp, me, op):
     diff = dOp - dMe
@@ -280,106 +341,213 @@ def features(dMe, dOp, wMe, wOp, me, op):
     ]
 
 
-def evaluate(dMe, dOp, wMe, wOp, me, op):
-    """Same as dot(EVAL_W, features(...)) but without building the list (hot path)."""
-    W = EVAL_W
+def evaluate_int(dMe, dOp, wMe, wOp, me, op, gMe, gOp):
+    """Hot-path integer evaluation (1000x scale of EVAL_W), 100% mirror-invariant."""
+    W = _EW
     diff = dOp - dMe
     wd = wMe - wOp
     s = W[0] + W[1] * diff + W[2] * wd
-    s += W[3] * (min(wMe, dOp) - min(wOp, dMe))
+    s += W[3] * ((wMe if wMe < dOp else dOp) - (wOp if wOp < dMe else dMe))
     if wMe == 0:
         s += W[7] * diff
         if wOp == 0:
-            s += W[4] * (1.0 if dMe <= dOp else -1.0)
+            s += (W[4] if dMe <= dOp else -W[4]) + W[8] * diff
+            if diff >= 2:
+                s += 150000
+            elif diff <= -2:
+                s -= 150000
         else:
             s -= W[5]
+            if diff <= -2:
+                s -= 100000
     elif wOp == 0:
-        s += W[5]
-    if wOp == 0:
-        s += W[8] * diff
-    s += W[6] * diff * (wMe + wOp) / 20.0
-    s += W[9] * (dMe + dOp) / 32.0
-    s += W[10] * wd * min(dMe, dOp) / 8.0
-    mc = me % 9
-    oc = op % 9
+        s += W[5] + W[8] * diff
+        if diff >= 2:
+            s += 100000
+    s += (W[6] * diff * (wMe + wOp)) // 20
+    s += (W[9] * (dMe + dOp)) >> 5
+    s += (W[10] * wd * (dMe if dMe < dOp else dOp)) >> 3
+    mr, mc = divmod(me, 9)
+    or_, oc = divmod(op, 9)
     if mc == 0 or mc == 8:
         s += W[11]
     if oc == 0 or oc == 8:
         s += W[12]
-    if abs(me // 9 - op // 9) + abs(mc - oc) == 1:
+    if abs(mr - or_) + abs(mc - oc) == 1:
         s += W[13]
     if dMe <= 3:
         s += W[14]
     if dOp <= 3:
         s += W[15]
+    # Small mirror-invariant positional tie-breakers (keep center & advance on equal-dist paths)
+    prog_me = (8 - mr) if gMe == 0 else mr
+    prog_op = (8 - or_) if gOp == 0 else or_
+    s += 2500 * (prog_me - prog_op)
+    s -= 1200 * (abs(mc - 4) - abs(oc - 4))
     return s
 
 
 # ----------------------------------------------------------------------------
 # Search engine
 # ----------------------------------------------------------------------------
-_ADJ = []
-_WR = []
-_WC = []
-for _i in range(128):
-    _j = _i % 64
-    _WR.append(_j // 8 + 0.5)
-    _WC.append(_j % 8 + 0.5)
-    _a = []
-    if _i < 64:
-        _c = _i % 8
-        for _d in (-2, -1, 1, 2):
-            if 0 <= _c + _d <= 7:
-                _a.append(_i + _d)
-    else:
-        _r = (_i - 64) // 8
-        for _d in (-2, -1, 1, 2):
-            if 0 <= _r + _d <= 7:
-                _a.append(_i + 8 * _d)
-    _a.append((_i + 64) % 128)
-    _ADJ.append(_a)
-
-
 class Engine:
     def __init__(self):
         self.tt = {}
         self.wcache = {}
         self.xcache = {}
         self.pcache = {}
-        self.killer = [-1] * 64
+        self.dcache = {}
+        self.killer1 = [-1] * 64
+        self.killer2 = [-1] * 64
+        self.hist = [[0] * 128, [0] * 128]
+        self.path_keys = [0] * 64
         self.pos = [0, 0]
         self.barr = [10, 10]
         self.goals = [0, 8]
-        self.bD = self.bR = self.W = 0
+        self.mD = R0_7
+        self.mU = R1_8
+        self.mR = C0_7
+        self.mL = C1_8
+        self.W = 0
+        self.Wm = 0
         self.zob = 0
+        self.zob_m = 0
         self.nodes = 0
         self.aborted = False
         self.deadline = 0.0
         self.node_limit = 0
         self.ext_ply = 0
         self.p = dict(_DEFAULTS, **PARAMS)
+        self._ws_i = 40000
+        self._lm_i = 160000
 
     def clear(self):
-        self.pcache.clear()
         self.tt.clear()
         self.wcache.clear()
         self.xcache.clear()
+        self.pcache.clear()
+        self.dcache.clear()
+        self.hist = [[0] * 128, [0] * 128]
 
-    # --- board helpers ---------------------------------------------------
+    def _sync_params(self):
+        p = self.p = dict(_DEFAULTS, **PARAMS)
+        self._ws_i = int(round(p["WS"] * SCALE))
+        self._lm_i = int(round(p["WS"] * p["LZ"] * SCALE))
+
+    # --- O(1) incremental board & cached distance helpers -------------------
     def toggle(self, idx):
-        self.bD ^= WALL_D[idx]
-        self.bR ^= WALL_R[idx]
+        if idx < 64:
+            self.mD ^= WM_D[idx]
+            self.mU ^= WM_U[idx]
+        else:
+            self.mR ^= WM_R[idx]
+            self.mL ^= WM_L[idx]
         self.W ^= 1 << idx
+        self.Wm ^= 1 << MIR_WALL[idx]
         self.zob ^= ZW[idx]
+        self.zob_m ^= ZWM[idx]
 
-    def masks(self):
-        bD = self.bD
-        bR = self.bR
-        return (R0_7 & ~bD, R1_8 & ~((bD << 9) & ALL), C0_7 & ~bR, C1_8 & ~((bR << 1) & ALL))
+    def get_dist_and_layers(self, pos, g, W, mD, mU, mR, mL):
+        """Return (distance, cumulative_layers_L) for (W, g), expanding L lazily."""
+        bit = 1 << pos
+        dk = (W << 1) | (1 if g else 0)
+        dcache = self.dcache
+        L = dcache.get(dk)
+        if L is None:
+            L = [ROW[g]]
+            dcache[dk] = L
+        last = L[-1]
+        if last == 0:
+            if not (L[-2] & bit):
+                return 999, L
+            lo = 0
+            hi = len(L) - 2
+            while lo < hi:
+                mid = (lo + hi) >> 1
+                if L[mid] & bit:
+                    hi = mid
+                else:
+                    lo = mid + 1
+            return lo, L
+        if last & bit:
+            lo = 0
+            hi = len(L) - 1
+            while lo < hi:
+                mid = (lo + hi) >> 1
+                if L[mid] & bit:
+                    hi = mid
+                else:
+                    lo = mid + 1
+            return lo, L
+        seen = last
+        while True:
+            nxt = seen | ((seen & mD) << 9) | ((seen & mU) >> 9) | ((seen & mR) << 1) | ((seen & mL) >> 1)
+            if nxt == seen:
+                L.append(0)
+                return 999, L
+            L.append(nxt)
+            if nxt & bit:
+                return len(L) - 1, L
+            seen = nxt
 
+    def dist_cached(self, pos, g, W, mD, mU, mR, mL):
+        d, _ = self.get_dist_and_layers(pos, g, W, mD, mU, mR, mL)
+        return d
+
+    def one_path_masks(self, pos, D, L, mD, mU, mR, mL):
+        """Extract ONE shortest path (pD, pR) from pos using cached layers L in O(D)."""
+        if D <= 0 or D >= 999:
+            return 0, 0
+        pD = pR = 0
+        u = pos
+        for k in range(D - 1, -1, -1):
+            t = L[k]
+            if ((mD >> u) & 1) and ((t >> (u + 9)) & 1):
+                pD |= 1 << u
+                u += 9
+            elif ((mU >> u) & 1) and ((t >> (u - 9)) & 1):
+                u -= 9
+                pD |= 1 << u
+            elif ((mR >> u) & 1) and ((t >> (u + 1)) & 1):
+                pR |= 1 << u
+                u += 1
+            else:
+                u -= 1
+                pR |= 1 << u
+        return pD, pR
+
+    def critical_wall_mask(self, pos, g, W, mD, mU, mR, mL, tl):
+        """128-bit mask of walls cutting any shortest-path DAG edge within tl steps of pos."""
+        D, L = self.get_dist_and_layers(pos, g, W, mD, mU, mR, mL)
+        if D <= 0 or D >= 999:
+            return 0
+        steps = tl if tl < D else D
+        cur = 1 << pos
+        dm = rm = 0
+        for k in range(steps):
+            target = L[D - k - 1]
+            eD = cur & mD & (target >> 9)
+            eU = (cur & mU & (target << 9)) >> 9
+            eR = cur & mR & (target >> 1)
+            eL = (cur & mL & (target << 1)) >> 1
+            dm |= eD | eU
+            rm |= eR | eL
+            cur = (eD << 9) | eU | (eR << 1) | eL
+        wm = 0
+        edw = EDGE_D_WMASK
+        erw = EDGE_R_WMASK
+        while dm:
+            low = dm & -dm
+            dm ^= low
+            wm |= edw[low.bit_length() - 1]
+        while rm:
+            low = rm & -rm
+            rm ^= low
+            wm |= erw[low.bit_length() - 1]
+        return wm & ~W
+
+    # --- wall-spam potential (mirror-canonicalized & legality-checked) ------
     def potential(self, a):
-        """Tempo-adjusted wall-spam potential of side a against the other side: place up to KS walls in a row
-        (greedy, each maximising the victim's path) while the victim keeps walking: max_k (detour_k - k)."""
         n = self.barr[a]
         ks = self.p["KS"]
         if n > ks:
@@ -389,22 +557,83 @@ class Engine:
         v = 1 - a
         pv = self.pos[v]
         gv = self.goals[v]
-        ck = (self.W, pv, a, n)
+        W = self.W
+        Wm = self.Wm
+        mD, mU, mR, mL = self.mD, self.mU, self.mR, self.mL
+        if n == 1:
+            if W <= Wm:
+                ck = (W << 8) | (pv << 1) | a
+            else:
+                ck = (Wm << 8) | (MIR_CELL[pv] << 1) | a
+            r = self.pcache.get(ck)
+            if r is not None:
+                return r
+            d0, _ = self.get_dist_and_layers(pv, gv, W, mD, mU, mR, mL)
+            if d0 <= 1 or d0 >= 999:
+                self.pcache[ck] = 0
+                return 0
+            wm = self.critical_wall_mask(pv, gv, W, mD, mU, mR, mL, 99)
+            pa = self.pos[a]
+            ga = self.goals[a]
+            dA, LA = self.get_dist_and_layers(pa, ga, W, mD, mU, mR, mL)
+            paD, paR = self.one_path_masks(pa, dA, LA, mD, mU, mR, mL)
+            bd = d0 + 1
+            best = 0
+            skipped_illegal = False
+            while wm:
+                low = wm & -wm
+                wm ^= low
+                idx = low.bit_length() - 1
+                if W & CONF[idx]:
+                    continue
+                if idx < 64:
+                    nmD = mD ^ WM_D[idx]
+                    nmU = mU ^ WM_U[idx]
+                    nmR = mR
+                    nmL = mL
+                else:
+                    nmD = mD
+                    nmU = mU
+                    nmR = mR ^ WM_R[idx]
+                    nmL = mL ^ WM_L[idx]
+                d = dist_fast(pv, gv, nmD, nmU, nmR, nmL)
+                if d >= 999 or d <= bd:
+                    continue
+                if two_contacts(idx, W) and ((WM_D[idx] & paD) or (WM_R[idx] & paR)):
+                    if dist_fast(pa, ga, nmD, nmU, nmR, nmL) >= 999:
+                        skipped_illegal = True
+                        continue
+                bd = d
+                best = d - d0 - 1
+            if not skipped_illegal:
+                if len(self.pcache) > PC_MAX:
+                    self.pcache.clear()
+                self.pcache[ck] = best
+            return best
+
+        # General KS > 1 path
+        ck = (W, pv, a, n) if W <= Wm else (Wm, MIR_CELL[pv], a, n)
         r = self.pcache.get(ck)
         if r is not None:
             return r
-        d0 = dist(pv, gv, self.masks())
+        d0 = self.dist_cached(pv, gv, W, mD, mU, mR, mL)
         best = 0
         placed = []
         for k in range(1, n + 1):
-            m = self.masks()
+            cD, cU, cR, cL, curW = self.mD, self.mU, self.mR, self.mL, self.W
+            wm = self.critical_wall_mask(pv, gv, curW, cD, cU, cR, cL, 99)
             bi = -1
             bd = -1
-            for idx in critical_walls(pv, gv, m, 99):
-                if self.W & CONF[idx]:
+            while wm:
+                low = wm & -wm
+                wm ^= low
+                idx = low.bit_length() - 1
+                if curW & CONF[idx]:
                     continue
-                nm = make_masks(self.bD ^ WALL_D[idx], self.bR ^ WALL_R[idx])
-                d = dist(pv, gv, nm)
+                if idx < 64:
+                    d = dist_fast(pv, gv, cD ^ WM_D[idx], cU ^ WM_U[idx], cR, cL)
+                else:
+                    d = dist_fast(pv, gv, cD, cU, cR ^ WM_R[idx], cL ^ WM_L[idx])
                 if d < 999 and d > bd:
                     bd = d
                     bi = idx
@@ -416,213 +645,363 @@ class Engine:
                 best = bd - d0 - k
         for idx in placed:
             self.toggle(idx)
-        if len(self.pcache) > 200000:
+        if len(self.pcache) > PC_MAX:
             self.pcache.clear()
         self.pcache[ck] = best
         return best
 
-    # --- wall candidates ---------------------------------------------------
-    def scored_walls(self, s, m, dS, dO, tl, kmax):
-        """Critical-path walls for the opponent of s, sorted by net distance gain."""
+    # --- wall candidate generators (O(1) 2-XOR mask updates) ----------------
+    def scored_walls_and_funnels(self, s, dS, dO, tl, kmax, n_funnels=3):
+        """Return (gain_walls, funnel_walls) for side s."""
         o = 1 - s
         op = self.pos[o]
         me = self.pos[s]
         gO = self.goals[o]
         gS = self.goals[s]
         W = self.W
-        bD = self.bD
-        bR = self.bR
-        out = []
+        mD, mU, mR, mL = self.mD, self.mU, self.mR, self.mL
         p = self.p
+        WL = p["WL"]
         AW = p["AW"]
         PW = p["PW"]
         WT = p["WT"]
         orow, ocol = divmod(op, 9)
-        for idx in critical_walls(op, gO, m, tl):
+
+        _, LS = self.get_dist_and_layers(me, gS, W, mD, mU, mR, mL)
+        pD, pR = self.one_path_masks(me, dS, LS, mD, mU, mR, mL)
+
+        wm = self.critical_wall_mask(op, gO, W, mD, mU, mR, mL, tl)
+        gains = []
+        funnels = []
+
+        while wm:
+            low = wm & -wm
+            wm ^= low
+            idx = low.bit_length() - 1
             if W & CONF[idx]:
                 continue
-            nm = make_masks(bD ^ WALL_D[idx], bR ^ WALL_R[idx])
-            nO = dist(op, gO, nm)
-            if nO >= 999 or nO - dO < 1:
+            if idx < 64:
+                wd = WM_D[idx]
+                nmD = mD ^ wd
+                nmU = mU ^ WM_U[idx]
+                nmR = mR
+                nmL = mL
+                hits_self = bool(wd & pD)
+            else:
+                wr = WM_R[idx]
+                nmD = mD
+                nmU = mU
+                nmR = mR ^ wr
+                nmL = mL ^ WM_L[idx]
+                hits_self = bool(wr & pR)
+
+            nO = dist_fast(op, gO, nmD, nmU, nmR, nmL)
+            if nO >= 999:
                 continue
-            nS = dist(me, gS, nm)
-            if nS >= 999:
-                continue
-            sc = (nO - dO) - p["WL"] * (nS - dS)
-            if AW or PW or WT:
+            do_gain = nO - dO
+
+            if do_gain >= 1:
+                if hits_self:
+                    nS = dist_fast(me, gS, nmD, nmU, nmR, nmL)
+                    if nS >= 999:
+                        continue
+                else:
+                    nS = dS
+                sc = do_gain - WL * (nS - dS)
                 if AW:
-                    adj = 0
-                    for cf in _ADJ[idx]:
-                        if W >> cf & 1:
-                            adj += 1
+                    adj = _popcount(W & TOUCH_ALL[idx]) + (1 if HAS_BORDER[idx] else 0)
                     sc += AW * adj
                 if PW:
                     sc -= PW * (abs(_WR[idx] - orow) + abs(_WC[idx] - ocol))
                 if WT:
-                    sc += WT * (nO - dO) * (nO - dO)
-            out.append((sc, idx, nO, nS))
-        out.sort(reverse=True)
-        return out[:kmax]
+                    sc += WT * do_gain * do_gain
+                gains.append((sc, idx, nO, nS))
+            elif n_funnels > 0 and dO > 1:
+                t_cnt = _popcount(W & TOUCH_ALL[idx])
+                b_cnt = 1 if HAS_BORDER[idx] else 0
+                mdist = abs(_WR[idx] - orow) + abs(_WC[idx] - ocol)
+                if t_cnt == 0 and b_cnt == 0 and mdist > 2.5:
+                    continue
+                if hits_self:
+                    nS = dist_fast(me, gS, nmD, nmU, nmR, nmL)
+                    if nS > dS:
+                        continue
+                else:
+                    nS = dS
+                fsc = 2.0 * t_cnt + 1.5 * b_cnt - 0.5 * mdist
+                funnels.append((fsc, idx, nO, nS))
+
+        gains.sort(reverse=True)
+        if funnels:
+            funnels.sort(reverse=True)
+            fun_out = [(idx, nO, nS) for _, idx, nO, nS in funnels[:n_funnels]]
+        else:
+            fun_out = []
+        return gains[:kmax], fun_out
 
     def find_trap_pairs(self, a, ts, max_n):
+        """Distinct first-wall 2-wall traps (keeps best follow-up y per distinct x)."""
         v = 1 - a
         pv = self.pos[v]
         gv = self.goals[v]
-        dv = dist(pv, gv, self.masks())
+        dv = self.dist_cached(pv, gv, self.W, self.mD, self.mU, self.mR, self.mL)
+        if dv <= 1 or dv >= 999:
+            return []
         pairs = []
-        for x in critical_walls(pv, gv, self.masks(), ts):
+        wm1 = self.critical_wall_mask(pv, gv, self.W, self.mD, self.mU, self.mR, self.mL, ts)
+        while wm1:
+            low1 = wm1 & -wm1
+            wm1 ^= low1
+            x = low1.bit_length() - 1
             if self.W & CONF[x]:
                 continue
             self.toggle(x)
-            ma = self.masks()
-            da = dist(pv, gv, ma)
+            mD, mU, mR, mL, curW = self.mD, self.mU, self.mR, self.mL, self.W
+            da = self.dist_cached(pv, gv, curW, mD, mU, mR, mL)
             if da < 999:
-                for y in critical_walls(pv, gv, ma, ts):
-                    if self.W & CONF[y]:
+                wm2 = self.critical_wall_mask(pv, gv, curW, mD, mU, mR, mL, ts)
+                best_db = dv + 2   # require db - dv >= 3
+                best_y = -1
+                while wm2:
+                    low2 = wm2 & -wm2
+                    wm2 ^= low2
+                    y = low2.bit_length() - 1
+                    if curW & CONF[y]:
                         continue
-                    self.toggle(y)
-                    db = dist(pv, gv, self.masks())
-                    if db < 999 and db - dv >= 3:
-                        pairs.append((db - dv, da - dv, x, y))
-                    self.toggle(y)
+                    if y < 64:
+                        db = dist_fast(pv, gv, mD ^ WM_D[y], mU ^ WM_U[y], mR, mL)
+                    else:
+                        db = dist_fast(pv, gv, mD, mU, mR ^ WM_R[y], mL ^ WM_L[y])
+                    if db < 999 and db > best_db:
+                        best_db = db
+                        best_y = y
+                if best_y >= 0:
+                    pairs.append((best_db - dv, da - dv, x, best_y))
             self.toggle(x)
         pairs.sort(key=lambda t: t[0], reverse=True)
         return pairs[:max_n]
 
-    def chain_defense(self, s, dS):
-        """Opponent's likely next chain wall (touches a wall already on the board, hurts s by >= CG):
-        offer s the walls that occupy or cross that slot, if they do not slow s down."""
+    def chain_defense(self, s, dS, dO):
+        """Prophylactic counters to opponent's next wall touching any wall or board border."""
         o = 1 - s
         me = self.pos[s]
         op = self.pos[o]
         gS = self.goals[s]
         gO = self.goals[o]
         W = self.W
-        m0 = self.masks()
+        mD, mU, mR, mL = self.mD, self.mU, self.mR, self.mL
+        _, LO = self.get_dist_and_layers(op, gO, W, mD, mU, mR, mL)
+        poD, poR = self.one_path_masks(op, dO, LO, mD, mU, mR, mL)
+        _, LS = self.get_dist_and_layers(me, gS, W, mD, mU, mR, mL)
+        psD, psR = self.one_path_masks(me, dS, LS, mD, mU, mR, mL)
+
+        cg = self.p["CG"]
+        wm = self.critical_wall_mask(me, gS, W, mD, mU, mR, mL, self.p["TL"])
         threats = []
-        for y in critical_walls(me, gS, m0, self.p["TL"]):
+        while wm:
+            low = wm & -wm
+            wm ^= low
+            y = low.bit_length() - 1
             if W & CONF[y]:
                 continue
-            near = False
-            for cf in _ADJ[y]:
-                if W >> cf & 1:
-                    near = True
-                    break
-            if not near:
+            if not (HAS_BORDER[y] or (W & TOUCH_ALL[y])):
                 continue
-            nm = make_masks(self.bD ^ WALL_D[y], self.bR ^ WALL_R[y])
-            d = dist(me, gS, nm)
-            if 999 > d - dS >= self.p["CG"] and dist(op, gO, nm) < 999:
-                threats.append((d - dS, y))
+            if y < 64:
+                nmD, nmU, nmR, nmL = mD ^ WM_D[y], mU ^ WM_U[y], mR, mL
+                hits_op = bool(WM_D[y] & poD)
+            else:
+                nmD, nmU, nmR, nmL = mD, mU, mR ^ WM_R[y], mL ^ WM_L[y]
+                hits_op = bool(WM_R[y] & poR)
+            d = dist_fast(me, gS, nmD, nmU, nmR, nmL)
+            if 999 > d - dS >= cg:
+                if not two_contacts(y, W) or not hits_op or dist_fast(op, gO, nmD, nmU, nmR, nmL) < 999:
+                    threats.append((d - dS, y))
         threats.sort(reverse=True)
         out = []
         seen = set()
-        for g, y in threats[:self.p["CN"]]:
-            for slot in [y] + conflicting_slots(y):
-                if slot in seen or W & CONF[slot]:
+        for _, y in threats[:self.p["CN"]]:
+            for slot in CONF_SLOTS[y]:
+                if slot in seen or (W & CONF[slot]):
                     continue
                 seen.add(slot)
-                self.toggle(slot)
-                m = self.masks()
-                nO = dist(op, gO, m)
-                nS = dist(me, gS, m)
-                self.toggle(slot)
-                if nO >= 999 or nS >= 999 or nS > dS:
-                    continue
+                if slot < 64:
+                    wd = WM_D[slot]
+                    nmD, nmU, nmR, nmL = mD ^ wd, mU ^ WM_U[slot], mR, mL
+                    hs = bool(wd & psD)
+                    ho = bool(wd & poD)
+                else:
+                    wr = WM_R[slot]
+                    nmD, nmU, nmR, nmL = mD, mU, mR ^ wr, mL ^ WM_L[slot]
+                    hs = bool(wr & psR)
+                    ho = bool(wr & poR)
+                if hs:
+                    nS = dist_fast(me, gS, nmD, nmU, nmR, nmL)
+                    if nS > dS:
+                        continue
+                else:
+                    nS = dS
+                if ho:
+                    nO = dist_fast(op, gO, nmD, nmU, nmR, nmL)
+                    if nO >= 999:
+                        continue
+                else:
+                    nO = dO
                 out.append((slot, nO, nS))
         return out
 
-    def extra_walls(self, s, dS):
-        """Prophylactic walls that break the opponent's 2-wall traps against s."""
+    def extra_walls(self, s, dS, dO, ts=None, cap=4):
+        """Prophylactic walls breaking opponent's 2-wall traps against s."""
         o = 1 - s
         me = self.pos[s]
         op = self.pos[o]
         gS = self.goals[s]
         gO = self.goals[o]
+        W = self.W
+        mD, mU, mR, mL = self.mD, self.mU, self.mR, self.mL
+        _, LO = self.get_dist_and_layers(op, gO, W, mD, mU, mR, mL)
+        poD, poR = self.one_path_masks(op, dO, LO, mD, mU, mR, mL)
+        _, LS = self.get_dist_and_layers(me, gS, W, mD, mU, mR, mL)
+        psD, psR = self.one_path_masks(me, dS, LS, mD, mU, mR, mL)
+
         defense = {}
-        for g, g1, a, b in self.find_trap_pairs(o, self.p["TS"], 4):
-            for cf in conflicting_slots(a):
+        for g, g1, a, b in self.find_trap_pairs(o, self.p["TS"] if ts is None else ts, 4):
+            for cf in CONF_SLOTS[a]:
                 if cf not in defense or defense[cf] < g:
                     defense[cf] = g
-            for cf in conflicting_slots(b):
-                gb = g - g1
+            gb = g - g1
+            for cf in CONF_SLOTS[b]:
                 if cf not in defense or defense[cf] < gb:
                     defense[cf] = gb
         out = []
-        for slot, _ in sorted(defense.items(), key=lambda kv: kv[1], reverse=True)[:4]:
-            if self.W & CONF[slot]:
+        for slot, _ in sorted(defense.items(), key=lambda kv: kv[1], reverse=True)[:cap]:
+            if W & CONF[slot]:
                 continue
-            self.toggle(slot)
-            m = self.masks()
-            nO = dist(op, gO, m)
-            nS = dist(me, gS, m)
-            self.toggle(slot)
-            if nO >= 999 or nS >= 999 or nS > dS:
-                continue
+            if slot < 64:
+                wd = WM_D[slot]
+                nmD, nmU, nmR, nmL = mD ^ wd, mU ^ WM_U[slot], mR, mL
+                hs = bool(wd & psD)
+                ho = bool(wd & poD)
+            else:
+                wr = WM_R[slot]
+                nmD, nmU, nmR, nmL = mD, mU, mR ^ wr, mL ^ WM_L[slot]
+                hs = bool(wr & psR)
+                ho = bool(wr & poR)
+            if hs:
+                nS = dist_fast(me, gS, nmD, nmU, nmR, nmL)
+                if nS > dS:
+                    continue
+            else:
+                nS = dS
+            if ho:
+                nO = dist_fast(op, gO, nmD, nmU, nmR, nmL)
+                if nO >= 999:
+                    continue
+            else:
+                nO = dO
             out.append((slot, nO, nS))
         return out
 
-    def offense_walls(self, s, dS):
+    def offense_walls(self, s, dS, dO, ts=None):
+        """Setup walls for distinct 2-wall traps against the opponent."""
         o = 1 - s
         me, op = self.pos[s], self.pos[o]
         gS, gO = self.goals[s], self.goals[o]
-        out, seen = [], set()
-        for g, g1, x, y in self.find_trap_pairs(s, self.p["TS"], self.p["ON"]):
-            if x in seen or self.W & CONF[x]:
+        W = self.W
+        mD, mU, mR, mL = self.mD, self.mU, self.mR, self.mL
+        _, LS = self.get_dist_and_layers(me, gS, W, mD, mU, mR, mL)
+        psD, psR = self.one_path_masks(me, dS, LS, mD, mU, mR, mL)
+        out = []
+        for _, _, x, _ in self.find_trap_pairs(s, self.p["TS"] if ts is None else ts, self.p["ON"]):
+            if W & CONF[x]:
                 continue
-            seen.add(x)
-            self.toggle(x)
-            m = self.masks()
-            nO = dist(op, gO, m)
-            nS = dist(me, gS, m)
-            self.toggle(x)
-            if nO >= 999 or nS >= 999 or nS > dS:
+            if x < 64:
+                wd = WM_D[x]
+                nmD, nmU, nmR, nmL = mD ^ wd, mU ^ WM_U[x], mR, mL
+                hs = bool(wd & psD)
+            else:
+                wr = WM_R[x]
+                nmD, nmU, nmR, nmL = mD, mU, mR ^ wr, mL ^ WM_L[x]
+                hs = bool(wr & psR)
+            if hs:
+                nS = dist_fast(me, gS, nmD, nmU, nmR, nmL)
+                if nS > dS:
+                    continue
+            else:
+                nS = dS
+            nO = dist_fast(op, gO, nmD, nmU, nmR, nmL)
+            if nO >= 999:
                 continue
             out.append((x, nO, nS))
         return out
 
-    # --- negamax ----------------------------------------------------------
-    def search(self, s, dS, dO, depth, alpha, beta, ply):
+    # --- PVS negamax alpha-beta with horizontal-mirror canonical TT ---------
+    def search(self, s, dS, dO, depth, alpha, beta, ply, is_pv, wall_ply):
         self.nodes += 1
-        if not (self.nodes & 63):
+        if not (self.nodes & 31):
             if perf_counter() > self.deadline or (self.node_limit and self.nodes >= self.node_limit):
                 self.aborted = True
         if self.aborted:
-            return 0.0
+            return 0
+
         o = 1 - s
         pos = self.pos
         me = pos[s]
         op = pos[o]
         barr = self.barr
-        m = self.masks()
         gS = self.goals[s]
+        gO = self.goals[o]
+        mD, mU, mR, mL = self.mD, self.mU, self.mR, self.mL
+
+        # Immediate 1-ply win check (incl. jumps from distance 2)
         moves = None
         if dS <= 2:
-            moves = pawn_moves(me, op, m)
+            moves = pawn_moves_m(me, op, mD, mU, mR, mL)
             for d in moves:
                 if d // 9 == gS:
                     return BOT_WIN - ply
-        if depth <= 0:
-            if dO > 1 or ply >= self.ext_ply:
-                ev = evaluate(dS, dO, barr[s], barr[o], me, op)
-                p = self.p
-                if p["WS"] and (barr[0] or barr[1]):
-                    lm = p["WS"] * p["LZ"]
-                    if lm > 0 and (ev + lm <= alpha or ev - lm >= beta):
-                        return ev                    # lazy: the spam term cannot bring ev into the window
-                    ev += p["WS"] * (self.potential(s) - self.potential(o))
-                return ev
-            depth = 1          # opponent is one step from winning: resolve the threat first
-        if moves is None:
-            moves = pawn_moves(me, op, m)
 
-        key = self.zob ^ ZB[0][barr[0]] ^ ZB[1][barr[1]] ^ (ZT if s else 0)
+        # Repetition check uses EXACT (non-mirrored) state hash
+        z_t = ZT if s else 0
+        zb_key = ZB[0][barr[0]] ^ ZB[1][barr[1]] ^ z_t
+        exact_key = self.zob ^ zb_key
+        pk = self.path_keys
+        for i in range(ply - 2, wall_ply - 1, -2):
+            if pk[i] == exact_key:
+                return 0
+        pk[ply] = exact_key
+
+        # Leaf evaluation or dO == 1 threat extension
+        if depth <= 0:
+            if dO == 1 and ply < self.ext_ply:
+                depth = 1
+            else:
+                ev = evaluate_int(dS, dO, barr[s], barr[o], me, op, gS, gO)
+                ws = self._ws_i
+                if ws and (barr[0] or barr[1]):
+                    lm = self._lm_i
+                    if lm > 0 and (ev + lm <= alpha or ev - lm >= beta):
+                        return ev
+                    ev += ws * (self.potential(s) - self.potential(o))
+                return ev
+
+        # Canonical horizontal-mirror Zobrist key for TT / wcache / xcache
+        if self.zob <= self.zob_m:
+            cz = self.zob
+            mir = False
+        else:
+            cz = self.zob_m
+            mir = True
+        wkey = cz ^ z_t
+        key = cz ^ zb_key
+
         ttmove = None
         orig_alpha = alpha
         ent = self.tt.get(key)
         if ent is not None:
             edepth, eflag, ev, ttmove = ent
-            if edepth >= depth:
+            if ttmove is not None and mir:
+                ttmove = MIR_MOVE[ttmove]
+            if edepth >= depth and not is_pv:
                 if ev > MATE_T:
                     ev -= ply
                 elif ev < -MATE_T:
@@ -636,25 +1015,85 @@ class Engine:
                     beta = ev
                 if alpha >= beta:
                     return ev
+
         best = -INF
         bestmove = None
+        move_num = 0
+        tried_wall = -1
 
-        pm = [(dist(d, gS, m), d) for d in moves]
+        # 1. Try TT wall move FIRST (before pawn moves or wall generation)
+        if ttmove is not None and ttmove >= 100 and barr[s] > 0:
+            idx = ttmove - 100
+            if 0 <= idx < 128 and not (self.W & CONF[idx]):
+                if idx < 64:
+                    nmD, nmU, nmR, nmL = mD ^ WM_D[idx], mU ^ WM_U[idx], mR, mL
+                else:
+                    nmD, nmU, nmR, nmL = mD, mU, mR ^ WM_R[idx], mL ^ WM_L[idx]
+                nO = dist_fast(op, gO, nmD, nmU, nmR, nmL)
+                if nO < 999 and (dO > 1 or nO >= 2):
+                    nS = dist_fast(me, gS, nmD, nmU, nmR, nmL)
+                    if nS < 999:
+                        tried_wall = idx
+                        self.toggle(idx)
+                        barr[s] -= 1
+                        v = -self.search(o, nO, nS, depth - 1, -beta, -alpha, ply + 1, is_pv, ply + 1)
+                        barr[s] += 1
+                        self.toggle(idx)
+                        if self.aborted:
+                            return 0
+                        move_num = 1
+                        best = v
+                        bestmove = ttmove
+                        if v > alpha:
+                            alpha = v
+                            if alpha >= beta:
+                                if self.killer1[ply] != idx:
+                                    self.killer2[ply] = self.killer1[ply]
+                                    self.killer1[ply] = idx
+                                h = self.hist[s]
+                                h[idx] += depth * depth
+                                if h[idx] > 1000000:
+                                    for j in range(128):
+                                        h[j] >>= 1
+                                sv = best + ply if best > MATE_T else (best - ply if best < -MATE_T else best)
+                                store_mv = MIR_MOVE[bestmove] if mir else bestmove
+                                if ent is None or depth >= ent[0]:
+                                    self.tt[key] = (depth, 1, sv, store_mv)
+                                return best
+
+        # 2. Pawn moves (O(1) cached distance layers + PVS)
+        if moves is None:
+            moves = pawn_moves_m(me, op, mD, mU, mR, mL)
+        W_cur = self.W
+        pm = [(self.dist_cached(d, gS, W_cur, mD, mU, mR, mL), d) for d in moves]
         pm.sort()
         if ttmove is not None and ttmove < 100:
             for i in range(len(pm)):
                 if pm[i][1] == ttmove:
-                    pm.insert(0, pm.pop(i))
+                    if i:
+                        pm.insert(0, pm.pop(i))
                     break
+
         zp = ZP[s]
+        zpm = ZPM[s]
+        z_me = zp[me]
+        zm_me = zpm[me]
         for nd, dest in pm:
             pos[s] = dest
-            self.zob ^= zp[me] ^ zp[dest]
-            v = -self.search(o, dO, nd, depth - 1, -beta, -alpha, ply + 1)
-            self.zob ^= zp[me] ^ zp[dest]
+            self.zob ^= z_me ^ zp[dest]
+            self.zob_m ^= zm_me ^ zpm[dest]
+            if move_num == 0:
+                v = -self.search(o, dO, nd, depth - 1, -beta, -alpha, ply + 1, is_pv, wall_ply)
+            else:
+                v = -self.search(o, dO, nd, depth - 1, -alpha - 1, -alpha, ply + 1, False, wall_ply)
+                if not self.aborted and v > alpha and v < beta:
+                    v = -self.search(o, dO, nd, depth - 1, -beta, -alpha, ply + 1, True, wall_ply)
+            self.zob ^= z_me ^ zp[dest]
+            self.zob_m ^= zm_me ^ zpm[dest]
             pos[s] = me
             if self.aborted:
-                return 0.0
+                return 0
+            move_num += 1
             if v > best:
                 best = v
                 bestmove = dest
@@ -663,93 +1102,171 @@ class Engine:
                     if alpha >= beta:
                         break
 
+        # 3. Wall moves (mirror-canonical wcache + PVS + safe LMR + killers/history)
         if barr[s] > 0 and alpha < beta:
             p = self.p
             kmax = p["KD"] if depth >= 4 else (p["K"] if depth >= 2 else p["K1"])
             if p["DK"] and barr[0] + barr[1] <= p["DT"]:
                 kmax += p["DK"]
-            lst = self.wcache.get(key)
-            if lst is None:
-                lst = self.scored_walls(s, m, dS, dO, p["TL"], max(p["K"], p["K1"], p["KD"]) + p["DK"])
-                self.wcache[key] = lst
-            lst = lst[:kmax]
-            front = ttmove - 100 if (ttmove is not None and ttmove >= 100) else self.killer[ply]
-            if front >= 0:
-                for i in range(len(lst)):
-                    if lst[i][1] == front:
-                        if i:
-                            lst = [lst[i]] + lst[:i] + lst[i + 1:]
-                        break
+            cached = self.wcache.get(wkey)
+            if cached is None:
+                kcap = max(p["K"], p["K1"], p["KD"]) + p["DK"]
+                gain_all, funnels = self.scored_walls_and_funnels(s, dS, dO, p["TL"], kcap, 3)
+                if mir:
+                    c_gains = [(sc, MIR_WALL[idx], nO, nS) for sc, idx, nO, nS in gain_all]
+                    c_fun = [(MIR_WALL[idx], nO, nS) for idx, nO, nS in funnels]
+                    self.wcache[wkey] = (c_gains, c_fun)
+                else:
+                    self.wcache[wkey] = (gain_all, funnels)
+                lst = gain_all[:kmax]
+            else:
+                gain_all, funnels = cached
+                if mir:
+                    lst = [(sc, MIR_WALL[idx], nO, nS) for sc, idx, nO, nS in gain_all[:kmax]]
+                    if funnels:
+                        funnels = [(MIR_WALL[idx], nO, nS) for idx, nO, nS in funnels]
+                else:
+                    lst = gain_all[:kmax]
+
+            k1 = self.killer1[ply]
+            k2 = self.killer2[ply]
+            h = self.hist[s]
+            if len(lst) > 1:
+                lst = sorted(
+                    lst,
+                    key=lambda item: (
+                        2 if item[1] == k1 else (1 if item[1] == k2 else 0),
+                        h[item[1]] if h[item[1]] > 8 else 0,
+                        item[0],
+                    ),
+                    reverse=True,
+                )
+
             seen = set()
+            if tried_wall >= 0:
+                seen.add(tried_wall)
+            wall_i = 0
             for _, idx, nO, nS in lst:
+                if idx in seen:
+                    continue
+                if dO == 1 and nO <= 1:
+                    continue
                 seen.add(idx)
                 self.toggle(idx)
                 barr[s] -= 1
-                v = -self.search(o, nO, nS, depth - 1, -beta, -alpha, ply + 1)
+                do_lmr = (not is_pv and depth >= 3 and wall_i >= 3 and dO > 2
+                          and (nO - dO) < 3 and idx != k1 and idx != k2)
+                if move_num == 0:
+                    v = -self.search(o, nO, nS, depth - 1, -beta, -alpha, ply + 1, is_pv, ply + 1)
+                elif do_lmr:
+                    red = 2 if (depth >= 5 and wall_i >= 6) else 1
+                    v = -self.search(o, nO, nS, depth - 1 - red, -alpha - 1, -alpha, ply + 1, False, ply + 1)
+                    if not self.aborted and v > alpha:
+                        v = -self.search(o, nO, nS, depth - 1, -alpha - 1, -alpha, ply + 1, False, ply + 1)
+                        if not self.aborted and v > alpha and v < beta:
+                            v = -self.search(o, nO, nS, depth - 1, -beta, -alpha, ply + 1, True, ply + 1)
+                else:
+                    v = -self.search(o, nO, nS, depth - 1, -alpha - 1, -alpha, ply + 1, False, ply + 1)
+                    if not self.aborted and v > alpha and v < beta:
+                        v = -self.search(o, nO, nS, depth - 1, -beta, -alpha, ply + 1, True, ply + 1)
                 barr[s] += 1
                 self.toggle(idx)
                 if self.aborted:
-                    return 0.0
+                    return 0
+                move_num += 1
+                wall_i += 1
                 if v > best:
                     best = v
                     bestmove = 100 + idx
                     if v > alpha:
                         alpha = v
                         if alpha >= beta:
-                            self.killer[ply] = idx
+                            if self.killer1[ply] != idx:
+                                self.killer2[ply] = self.killer1[ply]
+                                self.killer1[ply] = idx
+                            h[idx] += depth * depth
+                            if h[idx] > 1000000:
+                                for j in range(128):
+                                    h[j] >>= 1
                             break
-            if ply <= p["XP"] and depth >= 2 and alpha < beta:
-                ex = self.xcache.get(key)
-                if ex is None:
-                    ex = self.extra_walls(s, dS)
-                    self.xcache[key] = ex
-                if p["CD"]:
-                    ck = (key, 2)
-                    cd = self.xcache.get(ck)
-                    if cd is None:
-                        cd = self.chain_defense(s, dS)
-                        self.xcache[ck] = cd
-                    ex = ex + cd
+
+            # 4. Prophylactic, chain-defense, 2-wall offense, and funnel walls at shallow plies
+            if dO > 1 and ply <= p["XP"] and depth >= 2 and alpha < beta:
+                ex_c = self.xcache.get(wkey)
+                if ex_c is None:
+                    ex = self.extra_walls(s, dS, dO)
+                    if p["CD"]:
+                        ex = ex + self.chain_defense(s, dS, dO)
+                    self.xcache[wkey] = [(MIR_WALL[idx], nO, nS) for idx, nO, nS in ex] if mir else ex
+                else:
+                    ex = [(MIR_WALL[idx], nO, nS) for idx, nO, nS in ex_c] if mir else ex_c
+                extra_list = ex
                 if p["OT"] and depth >= p["OD"] and barr[s] >= 2:
-                    ck = (key, 3)
-                    of = self.xcache.get(ck)
-                    if of is None:
-                        of = self.offense_walls(s, dS)
-                        self.xcache[ck] = of
-                    ex = ex + of
-                for idx, nO, nS in ex:
+                    ck = (wkey, 3)
+                    of_c = self.xcache.get(ck)
+                    if of_c is None:
+                        of = self.offense_walls(s, dS, dO)
+                        self.xcache[ck] = [(MIR_WALL[idx], nO, nS) for idx, nO, nS in of] if mir else of
+                    else:
+                        of = [(MIR_WALL[idx], nO, nS) for idx, nO, nS in of_c] if mir else of_c
+                    if of:
+                        extra_list = extra_list + of
+                if depth >= 3 and barr[s] >= 2 and funnels:
+                    extra_list = extra_list + funnels
+
+                for idx, nO, nS in extra_list:
                     if idx in seen:
                         continue
+                    seen.add(idx)
                     self.toggle(idx)
                     barr[s] -= 1
-                    v = -self.search(o, nO, nS, depth - 1, -beta, -alpha, ply + 1)
+                    do_lmr = (not is_pv and depth >= 3 and wall_i >= 3 and idx != k1 and idx != k2)
+                    if move_num == 0:
+                        v = -self.search(o, nO, nS, depth - 1, -beta, -alpha, ply + 1, is_pv, ply + 1)
+                    elif do_lmr:
+                        v = -self.search(o, nO, nS, depth - 2, -alpha - 1, -alpha, ply + 1, False, ply + 1)
+                        if not self.aborted and v > alpha:
+                            v = -self.search(o, nO, nS, depth - 1, -alpha - 1, -alpha, ply + 1, False, ply + 1)
+                            if not self.aborted and v > alpha and v < beta:
+                                v = -self.search(o, nO, nS, depth - 1, -beta, -alpha, ply + 1, True, ply + 1)
+                    else:
+                        v = -self.search(o, nO, nS, depth - 1, -alpha - 1, -alpha, ply + 1, False, ply + 1)
+                        if not self.aborted and v > alpha and v < beta:
+                            v = -self.search(o, nO, nS, depth - 1, -beta, -alpha, ply + 1, True, ply + 1)
                     barr[s] += 1
                     self.toggle(idx)
                     if self.aborted:
-                        return 0.0
+                        return 0
+                    move_num += 1
+                    wall_i += 1
                     if v > best:
                         best = v
                         bestmove = 100 + idx
                         if v > alpha:
                             alpha = v
                             if alpha >= beta:
+                                if self.killer1[ply] != idx:
+                                    self.killer2[ply] = self.killer1[ply]
+                                    self.killer1[ply] = idx
                                 break
 
         if best == -INF:
-            return evaluate(dS, dO, barr[s], barr[o], me, op)
+            return evaluate_int(dS, dO, barr[s], barr[o], me, op, gS, gO)
+
         flag = 2 if best <= orig_alpha else (1 if best >= beta else 0)
-        sv = best
-        if sv > MATE_T:
-            sv += ply
-        elif sv < -MATE_T:
-            sv -= ply
-        self.tt[key] = (depth, flag, sv, bestmove)
+        sv = best + ply if best > MATE_T else (best - ply if best < -MATE_T else best)
+        store_mv = MIR_MOVE[bestmove] if (mir and bestmove is not None) else bestmove
+        if store_mv is None and ent is not None:
+            store_mv = ent[3]
+        if ent is None or depth >= ent[0] or flag == 0:
+            self.tt[key] = (depth, flag, sv, store_mv)
         return best
 
-    # --- root ---------------------------------------------------------------
+    # --- root decision ------------------------------------------------------
     def decide(self, obs, t0):
         global LAST_INFO
-        p = self.p = dict(_DEFAULTS, **PARAMS)
+        self._sync_params()
+        p = self.p
         you = obs["you"]
         opp = obs["opponent"]
         me = you["position"][0] * 9 + you["position"][1]
@@ -757,56 +1274,97 @@ class Engine:
         self.pos = [me, op]
         self.goals = [you["goal_row"], opp["goal_row"]]
         self.barr = [you["walls_remaining"], opp["walls_remaining"]]
-        self.bD = self.bR = self.W = self.zob = 0
-        for r, c in obs["walls"]["horizontal"]:
+
+        self.mD = R0_7
+        self.mU = R1_8
+        self.mR = C0_7
+        self.mL = C1_8
+        self.W = self.Wm = self.zob = self.zob_m = 0
+        h_walls = obs["walls"]["horizontal"]
+        v_walls = obs["walls"]["vertical"]
+        for r, c in h_walls:
             self.toggle(r * 8 + c)
-        for r, c in obs["walls"]["vertical"]:
+        for r, c in v_walls:
             self.toggle(64 + r * 8 + c)
+        wall_cnt = len(h_walls) + len(v_walls)
         self.zob ^= ZP[0][me] ^ ZP[1][op]
+        self.zob_m ^= ZPM[0][me] ^ ZPM[1][op]
         zob_base = self.zob
+        zob_m_base = self.zob_m
+
         self.nodes = 0
         self.aborted = False
         self.deadline = t0 + TIME_HARD
         self.node_limit = NODE_LIMIT
-        self.killer = [-1] * 64
+        self.killer1 = [-1] * 64
+        self.killer2 = [-1] * 64
+        for s_i in (0, 1):
+            hs = self.hist[s_i]
+            for j in range(128):
+                hs[j] >>= 1
+
         if len(self.tt) > TT_MAX:
             self.tt.clear()
         if len(self.wcache) > WC_MAX:
             self.wcache.clear()
         if len(self.xcache) > EX_MAX:
             self.xcache.clear()
+        if len(self.dcache) > DC_MAX:
+            self.dcache.clear()
 
-        m = self.masks()
         gM = self.goals[0]
-        dMe = dist(me, gM, m)
-        dOp = dist(op, self.goals[1], m)
+        gO = self.goals[1]
+        mD, mU, mR, mL = self.mD, self.mU, self.mR, self.mL
 
-        # official legal moves are authoritative at the root
         legal = obs.get("legal_moves")
         if legal:
             cells = [mv[0] * 9 + mv[1] for mv in legal]
         else:
-            cells = pawn_moves(me, op, m)
+            cells = pawn_moves_m(me, op, mD, mU, mR, mL)
+
+        # 1. Immediate 1-ply win
         for c in cells:
             if c // 9 == gM:
-                _note_pos(obs, me)
-                LAST_INFO = {"score": BOT_WIN, "depth": 0, "nodes": 0, "root": []}
+                _note_pos(obs, me, wall_cnt)
+                LAST_INFO = {"score": BOT_WIN / SCALE, "depth": 0, "nodes": 0, "root": []}
                 return {"type": "move", "to": [c // 9, c % 9]}
 
-        hist = _history(obs, me)
+        # 2. Instant optimal Turn-0 opening
+        if self.W == 0 and me == 76 and op == 4 and gM == 0 and self.barr[0] == 10 and self.barr[1] == 10:
+            if 67 in cells:
+                _note_pos(obs, me, wall_cnt)
+                LAST_INFO = {"score": 0.0, "depth": 0, "nodes": 0, "root": []}
+                return {"type": "move", "to": [7, 4]}
+
+        dMe = self.dist_cached(me, gM, self.W, mD, mU, mR, mL)
+        dOp = self.dist_cached(op, gO, self.W, mD, mU, mR, mL)
+
+        # Seed root exact key for in-tree repetition detection
+        self.path_keys[0] = self.zob ^ ZB[0][self.barr[0]] ^ ZB[1][self.barr[1]]
+
+        kr_i = int(round(p["KR"] * SCALE))
+        vd_i = int(round(p["VD"] * SCALE))
+        wb_i = int(round(p["WB"] * SCALE))
+        nm_i = int(round(p["NM"] * SCALE))
+
+        # Oscillation history resets automatically whenever any wall is placed
+        hist_cells = _history(obs, me, wall_cnt)
         root = []
         for c in cells:
-            nd = dist(c, gM, m)
+            nd = self.dist_cached(c, gM, self.W, mD, mU, mR, mL)
             if nd >= 999:
                 continue
-            bonus = 0.0
-            if c in hist:
-                bonus = -p["KR"] * (4 - hist.index(c)) / 4.0
+            bonus = 0
+            if c in hist_cells:
+                bonus -= (kr_i * (4 - hist_cells.index(c))) // 4
             fwd = nd < dMe
             if fwd:
-                bonus += p["VD"]
+                bonus += vd_i
+            cr, cc = divmod(c, 9)
+            prog = (8 - cr) if gM == 0 else cr
+            pri = -nd * 100 + prog * 3 - abs(cc - 4)
             root.append({"t": "m", "dest": c, "idx": -1, "dS": dOp, "dO": nd, "bonus": bonus,
-                         "s": 0.0, "ok": -INF, "exact": fwd and p["NM"] > 0, "fwd": fwd, "pri": -nd})
+                         "s": 0, "raw": 0, "ok": -INF, "ok_raw": -INF, "fwd": fwd, "pri": pri})
 
         if self.barr[0] > 0:
             allowed = None
@@ -816,44 +1374,75 @@ class Engine:
                 for w in lw:
                     allowed.add((0 if w["orientation"] == "H" else 64) + w["row"] * 8 + w["col"])
             seen = set()
-            for gain, idx, nO, nS in self.scored_walls(0, m, dMe, dOp, 99, 15):
+            gains, funnels = self.scored_walls_and_funnels(0, dMe, dOp, 99, 16, 3)
+            for gain, idx, nO, nS in gains:
                 if allowed is not None and idx not in allowed:
                     continue
-                seen.add(idx)
-                root.append({"t": "w", "dest": -1, "idx": idx, "dS": nO, "dO": nS, "bonus": p["WB"],
-                             "s": 0.0, "ok": -INF, "exact": False, "fwd": False, "pri": gain - 100})
-            rx = self.extra_walls(0, dMe)
-            if p["CD"]:
-                rx = rx + self.chain_defense(0, dMe)
-            if p["OT"] and self.barr[0] >= 2:
-                rx = rx + self.offense_walls(0, dMe)
-            for idx, nO, nS in rx:
-                if idx in seen or (allowed is not None and idx not in allowed):
+                if dOp == 1 and nO <= 1:
                     continue
                 seen.add(idx)
-                root.append({"t": "w", "dest": -1, "idx": idx, "dS": nO, "dO": nS, "bonus": p["WB"],
-                             "s": 0.0, "ok": -INF, "exact": False, "fwd": False, "pri": -200})
+                root.append({"t": "w", "dest": -1, "idx": idx, "dS": nO, "dO": nS, "bonus": wb_i,
+                             "s": 0, "raw": 0, "ok": -INF, "ok_raw": -INF, "fwd": False, "pri": gain - 10000})
+            if dOp > 1:
+                rx = self.extra_walls(0, dMe, dOp, ts=max(4, p["TS"]), cap=6)
+                if p["CD"]:
+                    rx = rx + self.chain_defense(0, dMe, dOp)
+                if p["OT"] and self.barr[0] >= 2:
+                    rx = rx + self.offense_walls(0, dMe, dOp, ts=max(4, p["TS"]))
+                if self.barr[0] >= 2 and funnels:
+                    rx = rx + funnels
+                for idx, nO, nS in rx:
+                    if idx in seen or (allowed is not None and idx not in allowed):
+                        continue
+                    seen.add(idx)
+                    root.append({"t": "w", "dest": -1, "idx": idx, "dS": nO, "dO": nS, "bonus": wb_i,
+                                 "s": 0, "raw": 0, "ok": -INF, "ok_raw": -INF, "fwd": False, "pri": -20000})
+
         if not root:
             return _fallback(obs)
         root.sort(key=lambda r: r["pri"], reverse=True)
         if len(root) == 1:
             LAST_INFO = {"score": 0.0, "depth": 0, "nodes": 0, "root": []}
-            return self._action(root[0], me, obs)
+            return self._action(root[0], me, obs, wall_cnt)
+
+        zp0 = ZP[0]
+        zpm0 = ZPM[0]
+
+        def eval_root_move(r, depth, a_raw, b_raw, is_pv_call):
+            if r["t"] == "m":
+                dest = r["dest"]
+                self.pos[0] = dest
+                self.zob = zob_base ^ zp0[me] ^ zp0[dest]
+                self.zob_m = zob_m_base ^ zpm0[me] ^ zpm0[dest]
+                sc = -self.search(1, r["dS"], r["dO"], depth - 1, -b_raw, -a_raw, 1, is_pv_call, 0)
+                self.pos[0] = me
+                self.zob = zob_base
+                self.zob_m = zob_m_base
+            else:
+                self.toggle(r["idx"])
+                self.barr[0] -= 1
+                sc = -self.search(1, r["dS"], r["dO"], depth - 1, -b_raw, -a_raw, 1, is_pv_call, 1)
+                self.barr[0] += 1
+                self.toggle(r["idx"])
+            return sc
+
+        def eff_of(sc, bonus):
+            return sc if (sc > MATE_T or sc < -MATE_T) else (sc + bonus)
 
         def pick(pool):
-            """Final choice among searched moves (pool sorted by score, best first)."""
-            best = pool[0]["ok"]
-            cand = [r for r in pool if r["ok"] >= best]
+            best_ok = pool[0]["ok"]
+            if pool[0]["ok_raw"] > MATE_T or pool[0]["ok_raw"] < -MATE_T:
+                return pool[0]
+            cand = [r for r in pool if r["ok"] >= best_ok - 500]
             if any(r["t"] == "m" and r["fwd"] for r in cand):
                 cand = [r for r in cand if r["t"] == "w" or r["fwd"]]
             chosen = cand[0]
             vorn = -INF
             for r in pool:
-                if r["t"] == "m" and r["fwd"]:
-                    raw = r["ok"] - r["bonus"]
-                    if raw > vorn:
-                        vorn = raw
-            if not chosen["fwd"] and vorn > -INF and (chosen["ok"] - chosen["bonus"]) < vorn + p["NM"]:
+                if r["t"] == "m" and r["fwd"] and r["ok_raw"] > -MATE_T:
+                    if r["ok_raw"] > vorn:
+                        vorn = r["ok_raw"]
+            if not chosen["fwd"] and vorn > -INF and chosen["ok_raw"] < vorn + nm_i:
                 for r in pool:
                     if r["t"] == "m" and r["fwd"]:
                         chosen = r
@@ -863,92 +1452,137 @@ class Engine:
         completed = 0
         last_iter = 0.0
         choice = None
-        choice_score = 0.0
+        choice_raw = 0
+        prev_best_eff = 0
         snap = []
         partial = False
+        zero_walls = (self.barr[0] == 0 and self.barr[1] == 0)
+
         for depth in range(1, 40):
             now = perf_counter()
             if depth > 1 and (now - t0) + p["TF"] * last_iter > TIME_HARD:
                 break
+            if zero_walls and completed >= 18:
+                break
             it0 = now
             self.ext_ply = depth + p["XT"]
-            best_s = -INF
             done = []
-            for r in root:
+
+            # Move 0 (previous PV) with aspiration window for depth >= 4
+            r0 = root[0]
+            if depth >= 4 and abs(prev_best_eff) < MATE_T:
+                delta = 45000
+                lo_eff = prev_best_eff - delta
+                hi_eff = prev_best_eff + delta
+                while True:
+                    a_raw = lo_eff - r0["bonus"]
+                    b_raw = hi_eff - r0["bonus"]
+                    sc0 = eval_root_move(r0, depth, a_raw, b_raw, True)
+                    if self.aborted:
+                        break
+                    eff0 = eff_of(sc0, r0["bonus"])
+                    if eff0 <= lo_eff:
+                        delta <<= 1
+                        lo_eff = -INF if delta > 400000 else (prev_best_eff - delta)
+                    elif eff0 >= hi_eff:
+                        delta <<= 1
+                        hi_eff = INF if delta > 400000 else (prev_best_eff + delta)
+                    else:
+                        break
+            else:
+                sc0 = eval_root_move(r0, depth, -INF, INF, True)
+                eff0 = eff_of(sc0, r0["bonus"])
+
+            if self.aborted:
+                break
+
+            r0["s"] = eff0
+            r0["raw"] = sc0
+            done.append(r0)
+            best_s = eff0
+
+            # Remaining root moves with PVS
+            for idx_r in range(1, len(root)):
                 if perf_counter() > self.deadline:
                     self.aborted = True
                     break
-                a = -INF if (best_s == -INF or r["exact"]) else (best_s - r["bonus"] - 1.0)
-                if r["t"] == "m":
-                    self.pos[0] = r["dest"]
-                    self.zob = zob_base ^ ZP[0][me] ^ ZP[0][r["dest"]]
-                    sc = -self.search(1, r["dS"], r["dO"], depth - 1, -INF, -a, 1)
-                    self.pos[0] = me
-                    self.zob = zob_base
-                else:
-                    self.toggle(r["idx"])
-                    self.barr[0] -= 1
-                    sc = -self.search(1, r["dS"], r["dO"], depth - 1, -INF, -a, 1)
-                    self.barr[0] += 1
-                    self.toggle(r["idx"])
+                r = root[idx_r]
+                bonus = r["bonus"]
+                thresh = best_s if (best_s > MATE_T or best_s < -MATE_T) else (best_s - bonus)
+                sc = eval_root_move(r, depth, thresh, thresh + 1, False)
                 if self.aborted:
                     break
-                r["s"] = sc + r["bonus"]
+                eff = eff_of(sc, bonus)
+                if eff > best_s:
+                    sc = eval_root_move(r, depth, thresh, INF, True)
+                    if self.aborted:
+                        break
+                    eff = eff_of(sc, bonus)
+                r["s"] = eff
+                r["raw"] = sc
                 done.append(r)
-                if r["s"] > best_s:
-                    best_s = r["s"]
+                if eff > best_s:
+                    best_s = eff
+
             if self.aborted:
-                # accept a partly searched iteration if every forward pawn move was searched
-                if p["PA"] and completed >= 1 and done:
-                    ids = set(id(r) for r in done)
-                    if all(id(r) in ids for r in root if r["t"] == "m" and r["fwd"]):
-                        for r in done:
-                            r["ok"] = r["s"]
-                        done.sort(key=lambda r: r["ok"], reverse=True)
+                if p["PA"] and completed >= 1 and len(done) >= 2:
+                    best_done = max(done, key=lambda x: x["s"])
+                    fwd_ids = {id(x) for x in root if x["t"] == "m" and x["fwd"]}
+                    done_ids = {id(x) for x in done}
+                    if best_done is not r0 or fwd_ids.issubset(done_ids):
+                        for x in done:
+                            x["ok"] = x["s"]
+                            x["ok_raw"] = x["raw"]
+                        done.sort(key=lambda x: x["ok"], reverse=True)
                         choice = pick(done)
-                        choice_score = choice["ok"] - choice["bonus"]
+                        choice_raw = choice["ok_raw"]
                         partial = True
                 break
+
             completed = depth
             last_iter = perf_counter() - it0
             for r in root:
                 r["ok"] = r["s"]
+                r["ok_raw"] = r["raw"]
             root.sort(key=lambda r: r["ok"], reverse=True)
             choice = pick(root)
-            choice_score = choice["ok"] - choice["bonus"]
-            snap = [(r["ok"], r["t"], r["dest"] if r["t"] == "m" else r["idx"]) for r in root]
-            if abs(root[0]["ok"]) > BOT_WIN / 2.0:
+            choice_raw = choice["ok_raw"]
+            prev_best_eff = root[0]["ok"]
+            snap = [(r["ok"] / SCALE, r["t"], r["dest"] if r["t"] == "m" else r["idx"]) for r in root]
+            if abs(root[0]["ok_raw"]) > MATE_T:
                 break
 
         if completed == 0 or choice is None:
             return _fallback(obs)
-        LAST_INFO = {"score": choice_score, "depth": completed, "nodes": self.nodes, "partial": partial,
-                     "root": snap}
-        return self._action(choice, me, obs)
+        LAST_INFO = {"score": choice_raw / SCALE, "depth": completed, "nodes": self.nodes,
+                     "partial": partial, "root": snap}
+        return self._action(choice, me, obs, wall_cnt)
 
-    def _action(self, r, me, obs):
-        _note_pos(obs, me)
+    def _action(self, r, me, obs, wall_cnt):
+        _note_pos(obs, me, wall_cnt)
         if r["t"] == "m":
             d = r["dest"]
-            return {"type": "move", "to": [d // 9, d % 9]}
+            return {"type": "move", "to": [int(d // 9), int(d % 9)]}
         idx = r["idx"]
         v = idx >= 64
         rc = idx - 64 if v else idx
-        return {"type": "wall", "orientation": "V" if v else "H", "row": rc // 8, "col": rc % 8}
+        return {"type": "wall", "orientation": "V" if v else "H", "row": int(rc // 8), "col": int(rc % 8)}
 
 
 # ----------------------------------------------------------------------------
-# Per-game memory (oscillation penalty) and module-level API
+# Per-game memory (oscillation penalty; auto-resets on wall placement)
 # ----------------------------------------------------------------------------
 _recent = []
 _last_turn = [-1]
+_last_walls = [-1]
 
 
-def _history(obs, me):
+def _history(obs, me, wall_cnt):
     turn = obs.get("turn", 0)
-    if turn <= 1 or turn < _last_turn[0]:
+    if turn <= 1 or turn < _last_turn[0] or wall_cnt != _last_walls[0]:
         del _recent[:]
     _last_turn[0] = turn
+    _last_walls[0] = wall_cnt
     out = []
     for prev in reversed(_recent[-4:]):
         if prev != me and prev not in out:
@@ -956,7 +1590,10 @@ def _history(obs, me):
     return out
 
 
-def _note_pos(obs, me):
+def _note_pos(obs, me, wall_cnt):
+    if wall_cnt != _last_walls[0]:
+        del _recent[:]
+        _last_walls[0] = wall_cnt
     _recent.append(me)
     if len(_recent) > 12:
         del _recent[:4]
@@ -974,7 +1611,7 @@ def _fallback(obs):
         if 0 <= d < bd:
             bd = d
             best = mv
-    return {"type": "move", "to": list(best)}
+    return {"type": "move", "to": [int(best[0]), int(best[1])]}
 
 
 _ENGINE = Engine()
@@ -985,13 +1622,13 @@ def choose_action(observation):
     t0 = perf_counter()
     try:
         return _ENGINE.decide(observation, t0)
-    except Exception as e:  # never crash the arena
+    except Exception as e:
         LAST_INFO = {"error": repr(e)}
         return _fallback(observation)
 
 
 # ----------------------------------------------------------------------------
-# Training hooks
+# Training hooks (100% compatible with research/ pipeline)
 # ----------------------------------------------------------------------------
 def set_params(d):
     for k, v in d.items():
@@ -1003,6 +1640,7 @@ def set_params(d):
 
 def set_eval(w):
     EVAL_W[:] = [float(x) for x in w]
+    _sync_eval()
     _ENGINE.clear()
 
 
@@ -1010,10 +1648,10 @@ def reset():
     _ENGINE.clear()
     del _recent[:]
     _last_turn[0] = -1
+    _last_walls[0] = -1
 
 
 def features_from_obs(obs):
-    """Feature vector of the position from the side-to-move's point of view."""
     you = obs["you"]
     opp = obs["opponent"]
     me = you["position"][0] * 9 + you["position"][1]

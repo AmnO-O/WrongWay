@@ -27,13 +27,13 @@ SPACE = {
     "KR": (0.0, 400.0, False),
     "VD": (0.0, 150.0, False),
     "NM": (0.0, 150.0, False),
-    "K": (3, 10, True),
+    "K": (3, 12, True),
     "K1": (2, 8, True),
-    "KD": (2, 7, True),
+    "KD": (2, 8, True),
     "TL": (3, 10, True),
     "XP": (0, 3, True),
     "TS": (2, 4, True),
-    "TF": (0.2, 3.0, False),
+    "TF": (0.05, 1.0, False),
     "WL": (0.3, 3.0, False),
     "AW": (0.0, 2.0, False),
     "PW": (0.0, 0.5, False),
@@ -78,6 +78,8 @@ def main():
     ap.add_argument("--c0", type=float, default=0.15)
     ap.add_argument("--eval-every", type=int, default=20)
     ap.add_argument("--eval-games", type=int, default=200)
+    ap.add_argument("--tune-params", nargs="+", default=None,
+                    help="Subset of parameters to tune (e.g. K KD TF AW WL WS). Defaults to all.")
     ap.add_argument("--state", default="spsa_state.json")
     ap.add_argument("--out", default="tuned_params.json")
     ap.add_argument("--seed", type=int, default=1)
@@ -94,6 +96,8 @@ def main():
         ev = d["EVAL_W"] if isinstance(d, dict) else d
 
     cfg = {"time": a.time, "nodes": a.nodes, "open_plies": 4, "max_turns": a.max_turns}
+    tune_keys = [k for k in a.tune_params if k in SPACE] if a.tune_params else list(SPACE.keys())
+    print("SPSA tuning target parameters:", tune_keys)
     state = {"it": 0, "u": from_params(base), "hist": []}
     if os.path.exists(a.state):
         state = json.load(open(a.state))
@@ -104,16 +108,16 @@ def main():
     for it in range(state["it"], a.iters):
         ck = a.c0 / (it + 1) ** 0.101
         ak = a.a0 / (it + 1 + A_) ** 0.602
-        delta = {k: rng.choice((-1.0, 1.0)) for k in SPACE}
-        up = to_params({k: state["u"][k] + ck * delta[k] for k in SPACE})
-        dn = to_params({k: state["u"][k] - ck * delta[k] for k in SPACE})
+        delta = {k: (rng.choice((-1.0, 1.0)) if k in tune_keys else 0.0) for k in SPACE}
+        up = to_params({k: (state["u"][k] + ck * delta[k] if k in tune_keys else state["u"][k]) for k in SPACE})
+        dn = to_params({k: (state["u"][k] - ck * delta[k] if k in tune_keys else state["u"][k]) for k in SPACE})
         specP = {"path": a.agent, "params": up, "eval": ev, "tag": "plus"}
         specM = {"path": a.agent, "params": dn, "eval": ev, "tag": "minus"}
         r = am.run_match(specP, specM, a.games, a.workers, cfg, seed=10000 * (it + 1))
         if sum(r["illegal"].values()) or sum(r["errors"].values()):
             print("!! illegal moves / engine errors:", r["illegal"], r["errors"])
         g = (2 * r["score"] - 1.0) / (2 * ck)
-        for k in SPACE:
+        for k in tune_keys:
             state["u"][k] = min(1.0, max(0.0, state["u"][k] + ak * g * delta[k]))
         state["it"] = it + 1
         cur = to_params(state["u"])
@@ -122,7 +126,7 @@ def main():
         json.dump(cur, open(a.out, "w"), indent=1)
         print("iter %3d | +vs- %.3f (W%d D%d L%d) | a=%.3f c=%.3f | %s | %.0fs" %
               (it + 1, r["score"], r["w"], r["d"], r["l"], ak, ck,
-               " ".join("%s=%s" % (k, cur[k]) for k in SPACE), time.time() - t0), flush=True)
+               " ".join("%s=%s" % (k, cur[k]) for k in tune_keys), time.time() - t0), flush=True)
         if a.eval_every and (it + 1) % a.eval_every == 0:
             rr = am.run_match({"path": a.agent, "params": cur, "eval": ev, "tag": "cur"},
                               {"path": a.agent, "params": base, "eval": ev, "tag": "base"},
