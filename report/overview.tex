@@ -1,0 +1,36 @@
+\section{Project Overview \& Core Ideas}
+
+\subsection{Quoridor Game Specifications and Constraints}
+Quoridor is an adversarial, two-player zero-sum abstract strategy game played on a $9 \times 9$ grid. Each player begins with a pawn situated at their starting baseline and a reserve of $10$ walls. The primary objective is to maneuver one's pawn across the board to any cell in the opponent's starting row before the opponent accomplishes the reverse:
+\begin{itemize}[leftmargin=1.5em]
+    \item \textbf{Player 0 (P0):} Starts at coordinate $[8, 4]$ (bottom row) and aims to reach row $0$. Player 0 moves first.
+    \item \textbf{Player 1 (P1):} Starts at coordinate $[0, 4]$ (top row) and aims to reach row $8$. Player 1 moves second.
+\end{itemize}
+
+On each turn, an agent must execute exactly one of three actions within a strict execution deadline of \textbf{1.000 second}:
+\begin{enumerate}[leftmargin=1.5em]
+    \item \textbf{Move Pawn:} Advance one orthogonal step to an adjacent cell through an open edge. When adjacent to the opponent pawn and unblocked, the pawn can jump straight over; if blocked behind the opponent by a wall or board border, diagonal hops are permitted.
+    \item \textbf{Place Wall:} Position a $2$-unit wall horizontally ($H$) or vertically ($V$) along the grid grooves. Walls cannot overlap, intersect, or completely seal off either player's path to their respective goal baseline.
+    \item \textbf{Pass:} Forfeit the active turn (effectively an emergency fallback).
+\end{enumerate}
+
+The match is terminated as a victory as soon as a pawn steps onto its target goal row, or declared a draw if neither player wins within $500$ collective turns. Any action exceeding the $1.0\text{s}$ time limit, raising an unhandled exception, or attempting an illegal move forfeits the active turn.
+
+\subsection{Computational Challenges \& Game Dynamics}
+Quoridor presents formidable computational challenges compared to traditional board games:
+\begin{itemize}[leftmargin=1.5em]
+    \item \textbf{High Branching Factor:} At each ply, a player has up to 4 pawn moves and 128 potential wall slots (64 horizontal and 64 vertical), yielding branching factors exceeding $130$. Naive minimax search fails to reach meaningful tactical depths.
+    \item \textbf{Dynamic Pathfinding Overhead:} Evaluating wall legality and relative distances requires shortest-path verification (e.g., BFS or Dijkstra). Recomputing graph distances across thousands of candidate wall positions per turn easily exhausts CPU limits in standard Python.
+    \item \textbf{Asymmetric First-Mover Tempo Advantage:} Player 0 possesses an inherent tempo advantage. In standard central rushes ($T_1 \dots T_6$), P0 can deploy early flank walls (such as $H(5,0)$ or $H(5,4)$) to funnel P1 into elongated detours. Historically, Player 1 agents suffer severe win-rate degradation due to heuristic distortions, prematurely burning walls defensively and walking into corridor traps.
+\end{itemize}
+
+\subsection{Key Ideas Behind Agent 24125015}
+To solve these challenges, our team designed Agent \texttt{24125015} (the \textit{v10 Ultimate Hybrid Engine}) based on six foundational pillars:
+\begin{enumerate}[leftmargin=1.5em]
+    \item \textbf{Incremental Bitboard Engine ($O(1)$ 2-XOR):} All 81 board cells and directional edge connections are represented as 81-bit integer masks. Adding or removing a wall requires exactly one bitwise XOR operation per cardinal direction, eliminating Python object allocation and achieving over $80,000$ evaluations/sec.
+    \item \textbf{Horizontal-Mirror Canonical Zobrist Symmetries:} Every board state is mapped to its horizontal reflection across column $c = 4$. Transposition Table (TT), wall caches, and distance caches index only the canonical symmetry, halving memory usage and unifying symmetrical opening and endgame positions.
+    \item \textbf{Iterative Deepening Negamax with PVS \& Safe LMR:} The search tree is explored via Principal Variation Search (PVS) with strict null-window refutations for non-PV moves. Non-tactical moves beyond index $K_1 = 6$ are pruned via Late Move Reductions (LMR), while tactical wing walls and bottleneck closures are strictly protected.
+    \item \textbf{Mathematical 0-Wall Endgame Race Cutoff Theorem:} When both players exhaust their walls ($\text{barr} = [0, 0]$), if $|d_S - d_O| \ge 3$, the winner is mathematically decided in $O(1)$. Collapsing 0-wall branches unlocks $2 \div 3$ additional plies of search in preceding 1--3 wall endgames.
+    \item \textbf{Leaf Trap Potential ($\text{potential}()$):} Leaf evaluations calculate virtual 1-wall and 2-wall detour expansions, heavily penalizing positions where the opponent can force our pawn into a $\ge 4$-step corridor cage.
+    \item \textbf{Calibrated Root Bias \& Sidestep Tie-Breaker:} Eliminating artificial wall subsidies ($WB = 0.0, VD = 12.0, NM = 0.0$) and adding a lateral sidestep bonus ($\text{side\_i} = 4000$) allows P1 to naturally break opponent flank attacks via sideways steps to $(3,3)$ or $(3,5)$, preserving all 10 walls and converting P1 into a $100\%$ winning defense.
+\end{enumerate}

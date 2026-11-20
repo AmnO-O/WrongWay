@@ -1,0 +1,47 @@
+\section{Development Process \& Evolutionary History}
+
+\subsection{Evolutionary Milestones (v1 through v10)}
+The development of Agent \texttt{24125015} proceeded through 10 distinct architectural iterations, transitioning from heuristic search to automated stochastic optimization. Table~\ref{tab:versions} summarizes the evolutionary progression.
+
+\begin{table}[htbp]
+\centering
+\small
+\renewcommand{\arraystretch}{1.2}
+\begin{tabularx}{\textwidth}{lp{4.2cm}p{6.8cm}c}
+\toprule
+\textbf{Ver.} & \textbf{Core Additions} & \textbf{Observed Behavior \& Limitations} & \textbf{Status} \\
+\midrule
+\textbf{v1} & Greedy baseline BFS pathfinder. & 0 lookahead; easily walled into detours. & Baseline \\
+\textbf{v2} & Negamax, $\alpha$-$\beta$ pruning, basic bitboards. & Reached depth 4; high node latency. & Superseded \\
+\textbf{v3} & Wider wall beam, partial-iteration adoption. & Promoted as initial champion (+33.1 Elo vs v2). & Champion \\
+\textbf{v4} & Interior PVS, pawn history heuristic. & Inconclusive in fast-blitz gates. & Parked \\
+\textbf{v5} & Late Move Reductions (LMR). & Regressed (-63 Elo); pruned critical defensive walls. & Parked \\
+\textbf{v6} & Time-management merge search. & Negative Elo (-21); shallower search was more reliable. & Parked \\
+\textbf{v7} & Fast bitboard distance cache. & Greatly increased throughput (50,000 nodes/sec). & Promoted \\
+\textbf{v8} & SPSA parameter tuning, fast path BFS. & 80\% win rate vs web bots, but 0\% as P1 vs BigBook. & Active \\
+\textbf{v9} & Loss audit: root alignment, 0-wall cutoffs. & Solved P1 vulnerability (100\% P1 vs BigBook, +190 Elo). & Elite \\
+\textbf{v9.1} & 2-wall trap potential, rigid Turn 7. & Rigid $H(5,0)$ book caused P0 losses vs BigBook. & Tied \\
+\textbf{v10} & \textbf{Ultimate Hybrid Engine (\texttt{v4}).} & \textbf{Beat v31 (7--3) and v3 (7--3) head-to-head.} & \textbf{Official} \\
+\bottomrule
+\end{tabularx}
+\caption{Evolutionary generations of Agent 24125015}
+\label{tab:versions}
+\end{table}
+
+\subsection{Detailed Failure Analysis: The 9-Game Diagnostic Loss Audit}
+A pivotal phase in our research was a rigorous diagnostic audit of 9 loss logs against top competitors: \texttt{24125015\_improve\_bigbook}, \texttt{trong\_mcts\_frontier\_combined\_v5}, and \texttt{web\_bot\_chameleon}. Crucially, 7 of the 9 defeats occurred when playing as Player 1 (going second). Detailed state inspection revealed three systemic root flaws:
+
+\begin{enumerate}[leftmargin=1.5em]
+    \item \textbf{Distorted Root Bonuses ($WB = 34.48$, $VD = 54.25$):} In all 6 matches against \texttt{bigbook} and \texttt{trong\_mcts}, the opponent played standard opening book moves $T_1 (7,4) \to T_3 (6,4) \to T_5 (5,4)$, followed by the flank wall $T_7 H(5,0)$ in $0.000\text{s}$. On Turn 8, P1's optimal counter-strategy is a lateral sidestep to $(3,3)$ or $(3,5)$ to break confrontation while preserving a $10\text{--}9$ wall advantage. However, because older versions awarded $+34.48$ for placing walls and $0$ for sidesteps ($n_d == d_{\text{Me}}$), the engine was coerced into burning walls prematurely ($T_8 H(2,3)$), followed by self-trapping walls $T_{12} V(5,2)$ and $T_{16} V(6,7)$. Calibrating $WB = 0.0$ and adding $\text{side\_i} = 4000$ cured this pathology completely.
+    \item \textbf{Distant Bottleneck Blindness ($TL = 6$):} In midgame positions where path lengths reached $12\text{--}18$ steps, the wall generator scanned only walls within distance $TL = 6$ from the opponent. Consequently, against \texttt{chameleon} Seed 1 Turn 19 ($H(5,7)$ at distance 8) and Seed 5 Turn 41 ($H(5,0)$ at distance 12), the search tree failed to generate the critical blocking wall, allowing the opponent to seal the corridor uncontested. Expanding the horizon to full DAG ($TL = 99$) at ply $\le 2$ eliminated distant wall blindness.
+    \item \textbf{Shallow Horizon in 0-Wall Endgames:} In endgames where both players exhausted walls, search trees squandered plies analyzing deterministic races. Implementing Theorem 1 collapsed these branches instantly, directing depth into preceding tactical wall struggles.
+\end{enumerate}
+
+\subsection{Comparative Analysis: Resolving the v3 vs v31 Divergence}
+Prior to finalizing v10, two strong candidates emerged:
+\begin{itemize}[leftmargin=1.5em]
+    \item \textbf{Agent v3 (v9 Engine):} Excelled as Player 1 ($100\%$ win rate vs BigBook) due to aligned root biases, but lacked 2-wall leaf trap potentials.
+    \item \textbf{Agent v31 (v9.1 Engine):} Introduced 2-wall leaf trap potential ($KS = 2$) but incorporated a hardcoded Turn 7 opening wall $H(5,0)$. This rigid book proved counter-productive when playing as P0, losing 4 of 5 games against BigBook.
+\end{itemize}
+
+In Agent \textbf{v10} (\texttt{24125015\_improve\_v4.py}), we merged the strengths of both: retaining the 2-wall leaf trap potential and aligned root biases, while removing the rigid Turn 7 hardcoding in favor of dynamic minimax evaluation over early wing wall candidates. Direct head-to-head benchmarking confirmed v10's superiority, defeating v31 $7\text{--}3$ ($100\%$ win rate as P0) and defeating v3 $7\text{--}3$ ($100\%$ win rate as P1).

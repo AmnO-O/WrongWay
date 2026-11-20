@@ -1,0 +1,134 @@
+\documentclass[a4paper,12pt]{article}
+\usepackage{amssymb}
+\usepackage{amsmath}
+\usepackage[utf8]{vietnam}
+\usepackage{geometry}
+\usepackage{tcolorbox}
+\usepackage{graphicx}
+\usepackage{lipsum}
+\usepackage{pifont}
+\usepackage{ragged2e}
+\usepackage{setspace}
+\usepackage{tocloft}
+\usepackage{titlesec}
+\usepackage{xcolor}
+\usepackage{listings}
+
+\usepackage{fancyhdr}
+\setlength{\headheight}{32pt}
+\addtolength{\topmargin}{-16pt}
+\usepackage{caption}
+\usepackage{tabularx}
+\usepackage{booktabs}
+\usepackage{enumitem}
+\usepackage{placeins}
+\usepackage[colorlinks=true, urlcolor=blue, hidelinks]{hyperref}
+\usepackage{tikz}
+\usetikzlibrary{shapes.geometric, arrows.meta, positioning, fit, backgrounds}
+\usepackage{booktabs,tabularx,array,tikz,graphicx}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[R]{\ifnum\value{page}>2 \vspace*{0.4cm} \textit{Intro to AI -- Wrongway Quoridor Agent}\hspace{-2.3cm} \fi}
+\fancyhead[L]{\ifnum\value{page}>2 \raisebox{-1ex}{\makebox[\textwidth]{\hrulefill}} \fi}
+\fancyfoot[C]{\ifnum\value{page}>2 \thepage \fi}
+
+\renewcommand{\headrulewidth}{0pt}
+
+\geometry{left=2.5cm,right=2cm,top=2.2cm,bottom=2.2cm}
+\sloppy
+\newtcbox{\inlinecode}{on line,
+	boxsep=1pt, left=1pt, right=1pt, top=1pt, bottom=1pt,
+	colframe=gray!80, colback=gray!20,  
+	boxrule=0.5pt, arc=3pt,
+	nobeforeafter}
+\lstset{
+	language=Python,                      
+	basicstyle=\ttfamily\footnotesize,
+	keywordstyle=\color{blue!80!black},
+	commentstyle=\color{gray!90!black}, 
+	stringstyle=\color{red!70!black},          
+	numbers=left,  
+	numberstyle=\tiny\color{black!60},
+	backgroundcolor=\color{black!3},
+	frame=single,
+	tabsize=4,
+	breaklines=true,
+	captionpos=b,
+	columns=fixed, 
+	basewidth=0.5em,
+}
+
+\begin{document}
+	
+	\begin{tcolorbox}[colframe=black, width=\textwidth, height=\textheight, sharp corners, boxrule=1.5pt, 
+		colback=white, colframe=black, enlarge left by=-0.5cm, enlarge right by=-0.5cm, 
+		enlarge top by=-0.5cm, enlarge bottom by=-0.5cm]
+		
+		\begin{center}
+			\vspace{0.25cm}
+			\textbf{\Large VNUHCM - UNIVERSITY OF SCIENCE}\\
+			\vspace{0.25cm}
+			\textbf{\Large FACULTY OF INFORMATION TECHNOLOGY}\\
+			\vspace{0.5cm}
+			\noindent\rule{0.3\textwidth}{0.5pt} \ding{72} \ding{73} \ding{72} \rule{0.3\textwidth}{0.5pt}
+			
+			\vspace{0.5cm}
+
+			\includegraphics[width=5.5cm]{logo.png}
+			
+			\vspace{0.6cm}
+			\textbf{\Large INTRO TO ARTIFICIAL INTELLIGENCE COURSE REPORT}\\
+			\vspace{0.6cm}
+			
+			\setlength{\fboxrule}{1.5pt}
+			\fbox{
+				\parbox{0.92\linewidth}{
+					\centering
+					\vspace{0.35cm}
+					\textbf{\LARGE Wrongway Quoridor Agent} \\[7pt]
+					\textbf{\large High-Performance Game-Theoretic Search, SPSA AI Tuning Pipeline, and Tournament Evaluation}
+					\vspace{0.35cm}
+				}
+			}
+			
+			\vspace{1.8cm}
+			
+			\begin{center}
+				\renewcommand{\arraystretch}{1.25}
+				\begin{tabular}{l l}
+					\textbf{Members of group:} & \textbf{MSSV:} \\
+					\textbf{Phạm Hữu Nam (Team Leader)}  &   \textbf{24125015} \\
+					\textbf{Bùi Nguyễn Đức Trọng} &    \textbf{24125021} \\
+					\textbf{Nguyễn Hoàng Thuận Phát} &    \textbf{24125072} \\
+					\textbf{Vũ Quốc Lâm} &    \textbf{23125011} \\
+				\end{tabular}
+			\end{center}
+			\vfill
+			\textbf{TP. Hồ Chí Minh, 11/2026}
+		\end{center}
+		
+	\end{tcolorbox}
+	\newpage
+    
+    \renewcommand{\baselinestretch}{1.05}\normalsize
+    \tableofcontents
+    \renewcommand{\baselinestretch}{1.15}\normalsize
+
+	\newpage
+
+\input{overview}
+
+\input{architecture}
+
+\input{evolution_log}
+
+\input{evaluation_improvement}
+
+\input{conclusion}
+
+\input{references}
+
+\label{EndOfText}
+
+\end{document}
