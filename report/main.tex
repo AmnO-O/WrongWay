@@ -61,55 +61,84 @@
 
 \begin{document}
 	
-	\begin{tcolorbox}[colframe=black, width=\textwidth, height=\textheight, sharp corners, boxrule=1.5pt, 
-		colback=white, colframe=black, enlarge left by=-0.5cm, enlarge right by=-0.5cm, 
-		enlarge top by=-0.5cm, enlarge bottom by=-0.5cm]
-		
-		\begin{center}
-			\vspace{0.25cm}
-			\textbf{\Large VNUHCM - UNIVERSITY OF SCIENCE}\\
-			\vspace{0.25cm}
-			\textbf{\Large FACULTY OF INFORMATION TECHNOLOGY}\\
-			\vspace{0.5cm}
-			\noindent\rule{0.3\textwidth}{0.5pt} \ding{72} \ding{73} \ding{72} \rule{0.3\textwidth}{0.5pt}
-			
-			\vspace{0.5cm}
+\begin{titlepage}
+    \thispagestyle{empty}
+    % Double-line decorative border (HCMUS thesis & project standard)
+    \begin{tikzpicture}[remember picture, overlay]
+        \draw[line width=1.8pt, black] 
+            ([xshift=22mm, yshift=-18mm]current page.north west) 
+            rectangle 
+            ([xshift=-16mm, yshift=18mm]current page.south east);
+        \draw[line width=0.6pt, black] 
+            ([xshift=24mm, yshift=-20mm]current page.north west) 
+            rectangle 
+            ([xshift=-18mm, yshift=20mm]current page.south east);
+        % Subtle decorative corner lines
+        \draw[line width=0.4pt, black] 
+            ([xshift=25mm, yshift=-21mm]current page.north west) -- ++(10mm, 0);
+        \draw[line width=0.4pt, black] 
+            ([xshift=25mm, yshift=-21mm]current page.north west) -- ++(0, -10mm);
+        \draw[line width=0.4pt, black] 
+            ([xshift=-19mm, yshift=-21mm]current page.north east) -- ++(-10mm, 0);
+        \draw[line width=0.4pt, black] 
+            ([xshift=-19mm, yshift=-21mm]current page.north east) -- ++(0, -10mm);
+        \draw[line width=0.4pt, black] 
+            ([xshift=25mm, yshift=21mm]current page.south west) -- ++(10mm, 0);
+        \draw[line width=0.4pt, black] 
+            ([xshift=25mm, yshift=21mm]current page.south west) -- ++(0, 10mm);
+        \draw[line width=0.4pt, black] 
+            ([xshift=-19mm, yshift=21mm]current page.south east) -- ++(-10mm, 0);
+        \draw[line width=0.4pt, black] 
+            ([xshift=-19mm, yshift=21mm]current page.south east) -- ++(0, 10mm);
+    \end{tikzpicture}
 
-			\includegraphics[width=5.5cm]{logo.png}
-			
-			\vspace{0.6cm}
-			\textbf{\Large INTRO TO ARTIFICIAL INTELLIGENCE COURSE REPORT}\\
-			\vspace{0.6cm}
-			
-			\setlength{\fboxrule}{1.5pt}
-			\fbox{
-				\parbox{0.92\linewidth}{
-					\centering
-					\vspace{0.35cm}
-					\textbf{\LARGE Wrongway Quoridor Agent} \\[7pt]
-					\textbf{\large High-Performance Game-Theoretic Search, SPSA AI Tuning Pipeline, and Tournament Evaluation}
-					\vspace{0.35cm}
-				}
-			}
-			
-			\vspace{1.8cm}
-			
-			\begin{center}
-				\renewcommand{\arraystretch}{1.25}
-				\begin{tabular}{l l}
-					\textbf{Members of group:} & \textbf{MSSV:} \\
-					\textbf{Phạm Hữu Nam (Team Leader)}  &   \textbf{24125015} \\
-					\textbf{Bùi Nguyễn Đức Trọng} &    \textbf{24125021} \\
-					\textbf{Nguyễn Hoàng Thuận Phát} &    \textbf{24125072} \\
-					\textbf{Vũ Quốc Lâm} &    \textbf{23125011} \\
-				\end{tabular}
-			\end{center}
-			\vfill
-			\textbf{TP. Hồ Chí Minh, 11/2026}
-		\end{center}
-		
-	\end{tcolorbox}
-	\newpage
+    \begin{center}
+        \vspace*{0.2cm}
+        {\fontsize{13pt}{16pt}\selectfont \textbf{VIETNAM NATIONAL UNIVERSITY HO CHI MINH CITY}}\\[4pt]
+        {\fontsize{13pt}{16pt}\selectfont \textbf{UNIVERSITY OF SCIENCE}}\\[4pt]
+        {\fontsize{12pt}{15pt}\selectfont \textbf{FACULTY OF INFORMATION TECHNOLOGY}}\\[5pt]
+        {\fontsize{11pt}{14pt}\selectfont \textbf{ADVANCED PROGRAM IN COMPUTER SCIENCE (APCS)}}\\[8pt]
+        \noindent\rule{0.45\textwidth}{0.8pt}\\[0.6cm]
+        
+        \includegraphics[width=4.2cm]{logo.png}\\[0.6cm]
+        
+        {\fontsize{13pt}{16pt}\selectfont \textbf{COURSE PROJECT REPORT}}\\[5pt]
+        {\fontsize{12pt}{15pt}\selectfont \textbf{CS106 -- INTRODUCTION TO ARTIFICIAL INTELLIGENCE}}\\[0.8cm]
+        
+        \begin{tcolorbox}[
+            colback=blue!2!white,
+            colframe=blue!85!black,
+            arc=3mm,
+            boxrule=1.2pt,
+            width=0.92\textwidth,
+            halign=center
+        ]
+            \vspace{0.25cm}
+            {\fontsize{17pt}{22pt}\selectfont \textbf{WRONGWAY QUORIDOR AGENT}}\\[8pt]
+            {\fontsize{11.5pt}{16pt}\selectfont \textbf{High-Performance Game-Theoretic Search, SPSA AI Tuning Pipeline, and Tournament Evaluation}}
+            \vspace{0.25cm}
+        \end{tcolorbox}
+        
+        \vfill
+        
+        \begin{minipage}{0.84\textwidth}
+            \renewcommand{\arraystretch}{1.35}
+            \begin{tabular}{@{}ll@{}}
+                \textbf{Group Members:} & \textbf{Student ID:} \\
+                \quad \textbf{Phạm Hữu Nam} (Team Leader) & \quad \textbf{24125015} \\
+                \quad \textbf{Bùi Nguyễn Đức Trọng} & \quad \textbf{24125021} \\
+                \quad \textbf{Nguyễn Hoàng Thuận Phát} & \quad \textbf{24125072} \\
+                \quad \textbf{Vũ Quốc Lâm} & \quad \textbf{23125011} \\
+            \end{tabular}
+        \end{minipage}
+        
+        \vfill
+        \vspace*{0.3cm}
+        {\fontsize{11pt}{14pt}\selectfont \textbf{TP. HỒ CHÍ MINH, THÁNG 11/2026}}\\[0.1cm]
+    \end{center}
+\end{titlepage}
+
+\newpage
     
     \renewcommand{\baselinestretch}{1.05}\normalsize
     \tableofcontents
