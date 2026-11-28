@@ -18,6 +18,10 @@ v10 Engine Architecture:
   * Wrongway-specific tactical guards: anti-camping gate-tiling breaker, plug-pass
     draw rescue, plug-threat detection, stand-off zugzwang pass, flow-based
     route-pressure setup walls, and 2-ply root threat-reduction defense.
+  * Race-gift guard (root + opening book): a pawn move that lets the opponent jump
+    over us and thereby flips a race we were winning (their remaining distance
+    <= ours after the jump) is never played while any other candidate exists.
+    This removed the losing "close the gap in the centre file" opening move.
 """
 
 from time import perf_counter
@@ -44,9 +48,9 @@ _DEFAULTS = {"WB": 8.0, "KR": 180.0, "VD": 14.0, "NM": 6.0, "K": 9, "K1": 5, "KD
 
 N_FEATS = 16
 SCALE = 1000
-TIME_SOFT = 0.60      # normal budget; extends to TIME_MAX on unstable roots
-TIME_HARD = 0.78      # extended budget on root fail-low / PV flip
-HARD_CAP = 0.82       # absolute safety cap (official arena limit is 1.0s)
+TIME_SOFT = 0.72      # normal budget; extends to TIME_MAX on unstable roots
+TIME_HARD = 0.79      # extended budget on root fail-low / PV flip
+HARD_CAP = 0.80       # absolute safety cap (official arena limit is 1.0s)
 NODE_LIMIT = 0        # >0: deterministic node budget (for tuning only)
 BOT_WIN = 100_000_000
 MATE_T = BOT_WIN - 1_000_000
@@ -375,6 +379,52 @@ def dist_fast(pos, goal_row, mD, mU, mR, mL):
 
 def dist(pos, goal_row, m):
     return dist_fast(pos, goal_row, m[0], m[1], m[2], m[3])
+
+
+def _gift_loses_race(dest, op, gMine, gOpp, mD, mU, mR, mL):
+    """We step to `dest`. Does that hand the opponent a jump that wins the race?
+
+    Exact under the plain race model: after our move the opponent moves first, so
+    they win when their remaining distance <= ours.  We only veto moves that turn
+    a race we were winning (dOpp > dMine) into one we lose through a jump.
+    """
+    dMine = dist_fast(dest, gMine, mD, mU, mR, mL)
+    if dMine >= 999:
+        return False
+    # Our own jump over them counts too: we move first after standing next to them.
+    for y in pawn_moves_m(dest, op, mD, mU, mR, mL):
+        if dist_fast(y, gMine, mD, mU, mR, mL) <= dMine - 2:
+            dMine -= 1
+            break
+    dOp = dist_fast(op, gOpp, mD, mU, mR, mL)
+    if dOp >= 999 or dOp <= dMine:
+        return False
+    r1, c1 = divmod(dest, 9)
+    r2, c2 = divmod(op, 9)
+    if abs(r1 - r2) + abs(c1 - c2) != 1:
+        return False
+    for x in pawn_moves_m(op, dest, mD, mU, mR, mL):
+        dx = dist_fast(x, gOpp, mD, mU, mR, mL)
+        if dx <= dOp - 2 and dx <= dMine:
+            return True
+    return False
+
+
+def _obs_masks(obs):
+    bD = bR = 0
+    for r, c in obs["walls"]["horizontal"]:
+        bD |= (1 << (r * 9 + c)) | (1 << (r * 9 + c + 1))
+    for r, c in obs["walls"]["vertical"]:
+        bR |= (1 << (r * 9 + c)) | (1 << ((r + 1) * 9 + c))
+    return make_masks(bD, bR)
+
+
+def _gift_loses_race_obs(obs, dest):
+    you = obs["you"]
+    opp = obs["opponent"]
+    m = _obs_masks(obs)
+    return _gift_loses_race(dest, opp["position"][0] * 9 + opp["position"][1],
+                            you["goal_row"], opp["goal_row"], *m)
 
 
 def pawn_moves_m(u, op, mD, mU, mR, mL):
@@ -2327,9 +2377,13 @@ class Engine:
 
         hist_cells = _history(obs, me, wall_cnt)
         root = []
+        vetoed = []
         for c in cells:
             nd = FM[c]
             if nd >= 999:
+                continue
+            if _gift_loses_race(c, op, gM, gO, mD, mU, mR, mL):
+                vetoed.append(c)
                 continue
             bonus = 0
             if c in hist_cells:
@@ -2389,6 +2443,14 @@ class Engine:
                     root.append({"t": "w", "dest": -1, "idx": idx, "dS": nO, "dO": nS, "bonus": wb_i,
                                  "s": 0, "raw": 0, "ok": -INF, "ok_raw": -INF, "fwd": False, "pri": -20000})
 
+        if not root and vetoed:
+            for c in vetoed:
+                nd = FM[c]
+                cr, cc = divmod(c, 9)
+                prog = (8 - cr) if gM == 0 else cr
+                root.append({"t": "m", "dest": c, "idx": -1, "dS": dOp, "dO": nd, "bonus": 0,
+                             "s": 0, "raw": 0, "ok": -INF, "ok_raw": -INF, "fwd": nd < dMe,
+                             "pri": -nd * 100 + prog * 3 - abs(cc - 4)})
         if not root:
             return _fallback(obs)
         root.sort(key=lambda r: r["pri"], reverse=True)
@@ -2687,7 +2749,7 @@ def _book_action(obs):
         return None
     if code < 100:
         to = [code // 9, code % 9]
-        if to in obs.get("legal_moves", []):
+        if to in obs.get("legal_moves", []) and not _gift_loses_race_obs(obs, code):
             return {"type": "move", "to": to}
     elif code == 300:
         return {"type": "pass"}
